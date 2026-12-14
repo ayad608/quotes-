@@ -132,9 +132,9 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid v
 <div id="toast"><span id="toastmsg"></span></div>
 <input type="file" id="importfile" accept=".json,application/json" hidden>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha512-XMVd28F1oH/O71fzwBnV7HucLxVwtxf26XV8P4wPk26EDxuGZ91N8bsOttmnomcCD3CS5ZMRL50H0GgOHvegtg==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" integrity="sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" integrity="sha512-qZvrmS2ekKPF2mSznTQsxqPgnpkI4DNTlrdUmTzrDgektczlKNRRhy5X5AAOnx5S09ydFYWWNSfcEqDTTHgtNA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script>
 "use strict";
 /* ============ helpers ============ */
@@ -163,23 +163,41 @@ function toast(m){const el=$('#toastmsg');el.textContent=m;el.classList.add('sho
 function confirmTap(btn,fn){if(btn.dataset.armed){fn();return}btn.dataset.armed=1;const old=btn.textContent;btn.textContent='اضغط مرة أخرى للتأكيد';setTimeout(()=>{delete btn.dataset.armed;btn.textContent=old},3000)}
 
 /* ============ storage (db capability, with local fallback) ============ */
-let db=null,dl=null,usingDb=false;const LS='quotes-app-v1';
-function lsSave(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
-function lsLoad(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o){S={settings:{...DEFAULTS,...o.settings},customers:o.customers||[],quotes:o.quotes||[],ledger:o.ledger||[]}}}catch(e){}}
+const LS='quotes-app-v1';
+function lsSave(){
+  try{localStorage.setItem(LS,JSON.stringify(S));return true}
+  catch(e){toast('تعذر حفظ البيانات على هذا الجهاز. المساحة ممتلئة أو أنت في وضع التصفح الخاص. احفظ نسخة احتياطية الآن.');return false}
+}
+function normalize(o){
+  const str=v=>typeof v==='string'?v:'';
+  const num=v=>toNum(v);
+  const arr=v=>Array.isArray(v)?v:[];
+  const out={settings:{...DEFAULTS,...((o&&o.settings&&typeof o.settings==='object')?o.settings:{})},customers:[],quotes:[],ledger:[]};
+  if(!Array.isArray(out.settings.terms))out.settings.terms=[...DEFAULTS.terms];
+  arr(o&&o.customers).forEach(c=>{if(!c||typeof c!=='object'||!c.id)return;
+    out.customers.push({id:str(c.id),name:str(c.name),phone:str(c.phone),address:str(c.address),notes:str(c.notes)})});
+  arr(o&&o.quotes).forEach(q=>{if(!q||typeof q!=='object'||!q.id)return;
+    out.quotes.push({id:str(q.id),no:num(q.no),date:str(q.date)||today(),customerId:str(q.customerId),customerName:str(q.customerName),
+      items:arr(q.items).map(it=>({q:num(it&&it.q),desc:str(it&&it.desc),price:num(it&&it.price)})),
+      terms:arr(q.terms).map(x=>str(x)),status:str(q.status)||'draft',vatPct:num(q.vatPct)})});
+  arr(o&&o.ledger).forEach(e=>{if(!e||typeof e!=='object'||!e.id)return;
+    const row={id:str(e.id),customerId:str(e.customerId),date:str(e.date),type:e.type==='payment'?'payment':'charge',amount:num(e.amount),desc:str(e.desc)};
+    if(e.quoteId)row.quoteId=str(e.quoteId);
+    if(e.ts)row.ts=num(e.ts);
+    out.ledger.push(row)});
+  return out;
+}
+function lsLoad(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o)S=normalize(o)}catch(e){}}
 const clean=o=>JSON.parse(JSON.stringify(o));
-const wq={};
-function enqueue(key,fn){wq[key]=(wq[key]||Promise.resolve()).then(fn).catch(e=>{console.error(e);toast('تعذر الحفظ على الخادم')})}
 function put(col,obj){
   const a=S[col],i=a.findIndex(x=>x.id===obj.id);if(i<0)a.push(obj);else a[i]=obj;
-  if(usingDb){const {id,...rest}=obj;enqueue(col+'/'+id,()=>db.collection(col).doc(id).set(clean(rest)))}else lsSave();
+  return lsSave();
 }
 function del(col,id){
   S[col]=S[col].filter(x=>x.id!==id);
-  if(usingDb)enqueue(col+'/'+id,()=>db.collection(col).doc(id).delete());else lsSave();
+  return lsSave();
 }
-function saveSettings(){
-  if(usingDb)enqueue('config/main',()=>db.doc('config/main').set(clean(S.settings)));else lsSave();
-}
+function saveSettings(){return lsSave()}
 function softRender(){const a=document.activeElement;if(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$('#app').contains(a))return;render()}
 async function initStore(){
   lsLoad();render();
@@ -339,14 +357,16 @@ function nav(){
   return `<nav class="nav">${[['quotes','عروض الأسعار'],['customers','العملاء'],['settings','الإعدادات']].map(([k,l])=>`<button data-act="tab" data-id="${k}" class="${cur===k?'on':''}">${ICON[k]}<span>${l}</span></button>`).join('')}</nav>`;
 }
 function render(){
-  let h='';
-  const v=view.name;
-  if(v==='quotes')h=quotesView();else if(v==='quote')h=quoteView();else if(v==='customers')h=customersView();
-  else if(v==='customer')h=customerView();else if(v==='statement')h=statementView();else h=settingsView();
-  $('#app').innerHTML=`<div class="wrap">${h}</div>`+nav();
-  if(v==='quotes')quotesList();if(v==='customers')customersList();
-  if(v==='quote'){refreshPreview()}
-  if(v==='statement')refreshStmt();
+  try{
+    let h='';
+    const v=view.name;
+    if(v==='quotes')h=quotesView();else if(v==='quote')h=quoteView();else if(v==='customers')h=customersView();
+    else if(v==='customer')h=customerView();else if(v==='statement')h=statementView();else h=settingsView();
+    $('#app').innerHTML=`<div class="wrap">${h}</div>`+nav();
+    if(v==='quotes')quotesList();if(v==='customers')customersList();
+    if(v==='quote'){refreshPreview()}
+    if(v==='statement')refreshStmt();
+  }catch(e){console.error(e);toast('تعذر عرض هذه الصفحة. ارجع للقائمة وحاول مرة أخرى.')}
 }
 function go(name,id){view.name=name;view.id=id||null;render();window.scrollTo(0,0)}
 const bar=(title,left,right,sub)=>`<div class="bar">${left||''}<h1>${title}${sub?`<div class="sub">${sub}</div>`:''}</h1>${right||''}</div>`;
@@ -413,11 +433,12 @@ function saveDraft(){
   D.items=D.items.filter(it=>it.desc.trim()||toNum(it.price)||D.items.length===1);
   if(!D.customerId){
     const nm=D.customerName.trim();let c=S.customers.find(x=>x.name.trim()===nm);
-    if(!c){c={id:uid(),name:nm,phone:'',address:'',notes:''};put('customers',c);toast('تمت إضافة العميل لقاعدة العملاء')}
+    if(!c){c={id:uid(),name:nm,phone:'',address:'',notes:''};if(!put('customers',c))return null;toast('تمت إضافة العميل لقاعدة العملاء')}
     D.customerId=c.id;
   }
   const o=clean(D);delete o.isNew;o.no=Math.round(toNum(o.no))||S.settings.nextNo;o.vatPct=toNum(o.vatPct);o.items=o.items.map(it=>({q:toNum(it.q),desc:it.desc,price:toNum(it.price)}));
-  put('quotes',o);D.no=o.no;D.isNew=false;
+  if(!put('quotes',o))return null;
+  D.no=o.no;D.isNew=false;
   if(o.no>=S.settings.nextNo){S.settings.nextNo=o.no+1;saveSettings()}
   return o;
 }
@@ -475,7 +496,8 @@ function statementView(){
 }
 function refreshStmt(){
   const c=S.customers.find(x=>x.id===ST.cid);if(!c)return;
-  const d=stmtData(c.id,ST.from,ST.to);$('#spv').innerHTML=stmtDoc(c,d,ST.from,ST.to);fit('#swrap','#spv');
+  const spv=$('#spv');if(!spv)return;
+  const d=stmtData(c.id,ST.from,ST.to);spv.innerHTML=stmtDoc(c,d,ST.from,ST.to);fit('#swrap','#spv');
 }
 
 /* ----- settings ----- */
@@ -509,21 +531,21 @@ const acts={
   qSave(){if(saveDraft()){toast('تم حفظ العرض');render()}},
   async qPdf(d,b){const o=saveDraft();if(!o)return;await exportPdf(quoteDoc(o),`عرض-سعر-${o.no}.pdf`,b)},
   async qWord(d,b){const o=saveDraft();if(!o)return;await exportDocx(quoteDocx(o),`عرض-سعر-${o.no}.docx`,b)},
-  qCharge(){const o=saveDraft();if(!o)return;put('ledger',{id:uid(),customerId:o.customerId,date:o.date,type:'charge',amount:totals(o).total,desc:'عرض سعر رقم '+o.no+(o.items[0]&&o.items[0].desc?' - '+o.items[0].desc.split('\n')[0].slice(0,60):''),quoteId:o.id,ts:Date.now()});
+  qCharge(){const o=saveDraft();if(!o)return;if(!put('ledger',{id:uid(),customerId:o.customerId,date:o.date,type:'charge',amount:totals(o).total,desc:'عرض سعر رقم '+o.no+(o.items[0]&&o.items[0].desc?' - '+o.items[0].desc.split('\n')[0].slice(0,60):''),quoteId:o.id,ts:Date.now()}))return;
     if(o.status==='draft'||o.status==='sent'){D.status='won';o.status='won';put('quotes',o)}toast('تم الترحيل لحساب العميل');render()},
   qDup(){const o=saveDraft();if(!o)return;D={...clean(o),id:uid(),no:S.settings.nextNo,date:today(),status:'draft',isNew:true};toast('نسخة جديدة جاهزة للتعديل');render();window.scrollTo(0,0)},
-  qDel(d,b){confirmTap(b,()=>{del('quotes',D.id);go('quotes')})},
+  qDel(d,b){confirmTap(b,()=>{S.ledger.filter(e=>e.quoteId===D.id).forEach(e=>del('ledger',e.id));del('quotes',D.id);go('quotes')})},
   newCust(){C={id:uid(),name:'',phone:'',address:'',notes:'',isNew:true};go('customer')},
   openCust(d){const c=S.customers.find(x=>x.id===d.id);if(!c)return;C=clean(c);L=null;go('customer')},
-  cSave(){if(!C.name.trim()){toast('اكتب اسم العميل');return}const o=clean(C);delete o.isNew;put('customers',o);C.isNew=false;toast('تم حفظ العميل');render()},
-  cDel(d,b){confirmTap(b,()=>{S.ledger.filter(e=>e.customerId===C.id).forEach(e=>del('ledger',e.id));del('customers',C.id);go('customers')})},
+  cSave(){if(!C.name.trim()){toast('اكتب اسم العميل');return}const o=clean(C);delete o.isNew;if(!put('customers',o))return;C.isNew=false;toast('تم حفظ العميل');render()},
+  cDel(d,b){confirmTap(b,()=>{S.quotes.filter(x=>x.customerId===C.id).forEach(x=>del('quotes',x.id));S.ledger.filter(e=>e.customerId===C.id).forEach(e=>del('ledger',e.id));del('customers',C.id);go('customers')})},
   lNew(d){L={type:d.id,date:today(),amount:'',desc:''};render();$('#la')&&$('#la').focus()},
   lCancel(){L=null;render()},
-  lSave(){const a=toNum(L.amount);if(!a){toast('اكتب المبلغ');return}put('ledger',{id:uid(),customerId:C.id,date:L.date,type:L.type,amount:a,desc:L.desc,ts:Date.now()});L=null;toast('تم تسجيل الحركة');render()},
+  lSave(){const a=toNum(L.amount);if(!a){toast('اكتب المبلغ');return}if(!put('ledger',{id:uid(),customerId:C.id,date:L.date,type:L.type,amount:a,desc:L.desc,ts:Date.now()}))return;L=null;toast('تم تسجيل الحركة');render()},
   lDel(d,b){confirmTap(b,()=>{del('ledger',d.id);render()})},
   stmt(){const ds=S.ledger.filter(e=>e.customerId===C.id).map(e=>e.date).sort();ST={cid:C.id,from:ds[0]||today(),to:today()};go('statement')},
-  async sPdf(d,b){const c=S.customers.find(x=>x.id===ST.cid),x=stmtData(c.id,ST.from,ST.to);await exportPdf(stmtDoc(c,x,ST.from,ST.to),`كشف-حساب-${c.name}.pdf`,b)},
-  async sWord(d,b){const c=S.customers.find(x=>x.id===ST.cid),x=stmtData(c.id,ST.from,ST.to);await exportDocx(stmtDocx(c,x,ST.from,ST.to),`كشف-حساب-${c.name}.docx`,b)},
+  async sPdf(d,b){const c=S.customers.find(x=>x.id===ST.cid);if(!c)return;const x=stmtData(c.id,ST.from,ST.to);await exportPdf(stmtDoc(c,x,ST.from,ST.to),`كشف-حساب-${c.name}.pdf`,b)},
+  async sWord(d,b){const c=S.customers.find(x=>x.id===ST.cid);if(!c)return;const x=stmtData(c.id,ST.from,ST.to);await exportDocx(stmtDocx(c,x,ST.from,ST.to),`كشف-حساب-${c.name}.docx`,b)},
   async backup(){await saveFile(`نسخة-احتياطية-${today()}.json`,JSON.stringify({v:1,settings:S.settings,customers:S.customers,quotes:S.quotes,ledger:S.ledger}))},
   restore(){$('#importfile').click()}
 };
@@ -548,9 +570,10 @@ document.addEventListener('change',e=>{
   if(t.dataset.f==='status'||t.dataset.f==='date'){D[t.dataset.f]=t.value;refreshPreview()}
   if(t.id==='importfile'&&t.files[0]){
     const r=new FileReader();r.onload=()=>{try{
-      const o=JSON.parse(r.result);if(!o||!o.customers)throw 0;
-      S.settings={...DEFAULTS,...o.settings};saveSettings();
-      ['customers','quotes','ledger'].forEach(c=>(o[c]||[]).forEach(x=>put(c,x)));
+      const o=JSON.parse(r.result);
+      if(!o||typeof o!=='object'||!Array.isArray(o.customers)||!Array.isArray(o.quotes)||!Array.isArray(o.ledger))throw 0;
+      S=normalize(o);
+      if(!lsSave())throw 0;
       toast('تم استرجاع النسخة');render();
     }catch(err){toast('ملف النسخة غير صالح')}t.value=''};r.readAsText(t.files[0]);
   }
@@ -558,3 +581,4 @@ document.addEventListener('change',e=>{
 render();initStore();
 </script>
 </body></html>
+
