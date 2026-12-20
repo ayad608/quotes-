@@ -209,7 +209,7 @@ function confirmTap(btn,fn){if(btn.dataset.armed){fn();return}btn.dataset.armed=
 
 /* ============ storage: local cache + cloud sync ============ */
 /* إعدادات فايربيز: تنسخها من Firebase Console > Project settings > Your apps > Web app */
-const FIREBASE_CONFIG={apiKey:"",authDomain:"",projectId:"",storageBucket:"",messagingSenderId:"",appId:""};
+const FIREBASE_CONFIG={apiKey:"AIzaSyAYHmXRlsIWDQcXl0guPznWPHzWSyTHeG0",authDomain:"quotes-nr.firebaseapp.com",projectId:"quotes-nr",storageBucket:"quotes-nr.firebasestorage.app",messagingSenderId:"300977193201",appId:"1:300977193201:web:f819e27e474548151b2950"};
 const CLOUD=!!(FIREBASE_CONFIG.apiKey&&FIREBASE_CONFIG.projectId);
 const EMU=(()=>{try{return new URLSearchParams(location.search).get('emu')==='1'}catch(e){return false}})();
 const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
