@@ -328,6 +328,7 @@ async function exportPdf(html,name,btn){
   const old=btn&&btn.textContent;if(btn){btn.disabled=true;btn.textContent='جاري التجهيز…'}
   const host=document.createElement('div');host.className='offscreen';host.innerHTML=html;document.body.appendChild(host);
   try{
+    await loadLibs();
     if(!window.html2canvas||!window.jspdf)throw new Error('libs');
     if(document.fonts&&document.fonts.ready)await document.fonts.ready;
     const el=host.firstElementChild;
@@ -361,6 +362,7 @@ const X={
 async function exportDocx(bodyXml,name,btn){
   const old=btn&&btn.textContent;if(btn){btn.disabled=true;btn.textContent='جاري التجهيز…'}
   try{
+    await loadLib('jszip');
     if(!window.JSZip)throw new Error('jszip');
     const z=new JSZip();
     const H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
@@ -586,6 +588,39 @@ function settingsView(){
    <div class="note">الصور مش داخلة في ملف JSON. خد النسخة الكاملة عشان صور الشيلر وقطع الغيار تفضل معاك.</div></div></div>`;
 }
 
+/* ============ library loader (lazy fallback if the CDN tags did not run) ============ */
+const LIB={
+  jszip:['https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js','https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'],
+  html2canvas:['https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js','https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'],
+  jspdf:['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js','https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js']
+};
+const LIBP={};
+function libReady(n){
+  if(n==='jszip')return !!window.JSZip;
+  if(n==='html2canvas')return !!window.html2canvas;
+  return !!(window.jspdf&&window.jspdf.jsPDF);
+}
+function loadLib(n){
+  if(libReady(n))return Promise.resolve(true);
+  if(LIBP[n])return LIBP[n];
+  LIBP[n]=new Promise(res=>{
+    const urls=LIB[n];let i=0;
+    const next=()=>{
+      if(i>=urls.length){LIBP[n]=null;return res(false)}
+      const el=document.createElement('script');
+      el.src=urls[i++];
+      el.onload=()=>res(libReady(n));
+      el.onerror=()=>{el.remove();next()};
+      document.head.appendChild(el);
+    };
+    next();
+  });
+  return LIBP[n];
+}
+async function loadLibs(){
+  const r=await Promise.all([loadLib('jszip'),loadLib('html2canvas'),loadLib('jspdf')]);
+  return r[0]&&r[1]&&r[2];
+}
 /* ============ warehouse: helpers ============ */
 const CATS={chiller:'شيلر',part:'قطعة غيار',other:'صنف آخر'};
 const MVT={in:'وارد',out:'منصرف'};
@@ -728,6 +763,7 @@ async function shareItemImage(it,btn){
   try{
     await hydratePhotos(host);
     if(document.fonts&&document.fonts.ready)await document.fonts.ready;
+    await loadLibs();
     if(!window.html2canvas)throw new Error('libs');
     const el=host.firstElementChild;
     const cv=await html2canvas(el,{scale:2,backgroundColor:'#ffffff',useCORS:true,width:794,windowWidth:794});
@@ -751,6 +787,7 @@ async function itemPdf(it,btn){
   try{
     await hydratePhotos(host);
     if(document.fonts&&document.fonts.ready)await document.fonts.ready;
+    await loadLibs();
     if(!window.html2canvas||!window.jspdf)throw new Error('libs');
     const cv=await html2canvas(host.firstElementChild,{scale:2,backgroundColor:'#ffffff',useCORS:true,width:794,windowWidth:794});
     const pdf=new window.jspdf.jsPDF({unit:'pt',format:'a4'});
@@ -916,6 +953,7 @@ function backupPayload(){
 async function backupFull(btn){
   const old=btn&&btn.textContent;if(btn){btn.disabled=true;btn.textContent='جاري التجهيز…'}
   try{
+    await loadLib('jszip');
     if(!window.JSZip)throw new Error('zip');
     const z=new JSZip();
     z.file('data.json',JSON.stringify(backupPayload()));
@@ -933,6 +971,8 @@ async function restoreFromFile(file){
     const isZip=/\.zip$/i.test(file.name||'')||file.type==='application/zip';
     let o=null;
     if(isZip){
+      await loadLib('jszip');
+      if(!window.JSZip)throw new Error('zip');
       const z=await JSZip.loadAsync(file);
       const f=z.file('data.json');if(!f)throw new Error('nodata');
       o=JSON.parse(await f.async('string'));
