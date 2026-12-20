@@ -742,7 +742,7 @@ function itemCard(it){
   const st=S.warehouses.map(w=>{const q=qAt(it,w.id);return q?`<div class="s-row"><span>${esc(w.name)}</span><b>${fmtQ(q,it.unit)}</b></div>`:''}).join('');
   return `<div class="sheet">
   <div class="s-top"><div class="s-co">${esc(s.company)}</div><div class="s-title">بطاقة صنف</div></div>
-  <div class="s-body">${ph?`<img class="s-photo" data-photo="${esc(ph)}" data-full="1" alt="">`:'<div class="s-photo"></div>'}
+  <div class="s-body">${ph?`<img class="s-photo" data-photo="${esc(ph)}" data-full="1" alt="">`:''}
   <div class="s-info"><div class="s-name">${esc(it.name)}</div>${specs}
   <div class="s-row"><span>الرصيد المتاح</span><b>${fmtQ(qAll(it),it.unit)}</b></div>
   ${toNum(it.price)?`<div class="s-row"><span>سعر البيع</span><b>${money(it.price)}</b></div>`:''}
