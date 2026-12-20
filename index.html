@@ -207,7 +207,15 @@ const br=s=>esc(s).replace(/\n/g,'<br>');
 function toast(m){const el=$('#toastmsg');el.textContent=m;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2400)}
 function confirmTap(btn,fn){if(btn.dataset.armed){fn();return}btn.dataset.armed=1;const old=btn.textContent;btn.textContent='اضغط مرة أخرى للتأكيد';setTimeout(()=>{delete btn.dataset.armed;btn.textContent=old},3000)}
 
-/* ============ storage (db capability, with local fallback) ============ */
+/* ============ storage: local cache + cloud sync ============ */
+/* إعدادات فايربيز: تنسخها من Firebase Console > Project settings > Your apps > Web app */
+const FIREBASE_CONFIG={apiKey:"",authDomain:"",projectId:"",storageBucket:"",messagingSenderId:"",appId:""};
+const CLOUD=!!(FIREBASE_CONFIG.apiKey&&FIREBASE_CONFIG.projectId);
+const EMU=(()=>{try{return new URLSearchParams(location.search).get('emu')==='1'}catch(e){return false}})();
+const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
+const FB={api:null,auth:null,db:null,uid:'',me:null,offline:!navigator.onLine,err:'',synced:false,migrated:false};
+let AUTH={state:CLOUD?'boot':'local',err:'',busy:false};
+let LOCAL_SNAP=null;
 const LS='quotes-app-v1';
 function lsSave(){
   try{localStorage.setItem(LS,JSON.stringify(S));return true}
@@ -247,24 +255,264 @@ function normalize(o){
   arr(o&&o.moves).forEach(m=>{if(!m||typeof m!=='object'||!m.id)return;
     out.moves.push({id:str(m.id),itemId:str(m.itemId),whId:str(m.whId),date:str(m.date)||today(),
       type:m.type==='out'?'out':'in',qty:num(m.qty),note:str(m.note),ts:num(m.ts)})});
+  ['customers','quotes','ledger','warehouses','items','moves'].forEach(col=>{
+    const byId={};arr(o&&o[col]).forEach(r=>{if(r&&r.id)byId[r.id]=r});
+    out[col].forEach(rec=>{const s2=byId[rec.id]||{};if(s2.by)rec.by=s2.by;if(s2.byName)rec.byName=s2.byName;if(s2.at)rec.at=s2.at;if(s2.archived)rec.archived=true});
+  });
   return out;
 }
 function lsLoad(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o)S=normalize(o)}catch(e){}}
 const clean=o=>JSON.parse(JSON.stringify(o));
 function put(col,obj){
-  const a=S[col],i=a.findIndex(x=>x.id===obj.id);if(i<0)a.push(obj);else a[i]=obj;
-  return lsSave();
+  const rec=clean(obj),a=S[col],i=a.findIndex(x=>x.id===rec.id);if(i<0)a.push(rec);else a[i]=rec;
+  if(localOnly())return lsSave();
+  cloudSet(col,rec);return true;
 }
 function del(col,id){
   S[col]=S[col].filter(x=>x.id!==id);
-  return lsSave();
+  if(localOnly())return lsSave();
+  cloudDel(col,id);return true;
 }
-function saveSettings(){return lsSave()}
+function saveSettings(){
+  if(localOnly())return lsSave();
+  cloudSet('meta',{id:'settings',...clean(S.settings)});return true;
+}
 function softRender(){const a=document.activeElement;if(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$('#app').contains(a))return;render()}
 async function initStore(){
-  lsLoad();render();
+  lsLoad();LOCAL_SNAP=clean(S);
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  window.addEventListener('online',()=>{FB.offline=false;if(AUTH.state==='ready')render()});
+  window.addEventListener('offline',()=>{FB.offline=true;if(AUTH.state==='ready')render()});
+  if(!CLOUD){AUTH.state='local';render();return}
+  AUTH.state='boot';render();
+  let auth;
+  try{auth=await initFirebase()}
+  catch(e){console.error(e);AUTH={state:'error',err:(e&&e.message)||'تعذر تحميل مكتبة فايربيز',busy:false};render();return}
+  FB.api.onAuthStateChanged(auth,async u=>{
+    if(!u){FB.uid='';FB.me=null;FB.synced=false;AUTH.state='login';render();return}
+    FB.uid=u.uid;
+    try{await loadMe(u.uid)}
+    catch(e){AUTH={state:'denied',err:(e&&e.message==='inactive')?'الحساب موقوف':'الحساب مش مضاف في البرنامج',busy:false};render();return}
+    AUTH={state:'ready',err:'',busy:false};
+    render();startSync();
+  });
+}
+
+/* ============ active rows + cloud push ============ */
+function AI(){return S.items.filter(x=>!x.archived)}
+function AW(){return S.warehouses.filter(x=>!x.archived)}
+async function pushAll(o){
+  toast('جاري رفع النسخة على السحابة…');
+  for(const col of COLS){for(const r of (o[col]||[]))await FB.api.setDoc(FB.api.doc(FB.db,col,r.id),clean(r))}
+  const st={...o.settings};delete st.id;
+  await FB.api.setDoc(FB.api.doc(FB.db,'meta','settings'),st);
+  toast('تم رفع النسخة');
+}
+
+/* ============ cloud: init, auth gate, sync ============ */
+function localOnly(){return !CLOUD||AUTH.state!=='ready'}
+function isOwner(){return !CLOUD||(FB.me&&FB.me.role==='owner')}
+function meName(){return (FB.me&&FB.me.name)||''}
+
+async function initFirebase(){
+  const [appM,auM,fsM]=await Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-auth.js'),import(SDK+'firebase-firestore.js')]);
+  const app=appM.initializeApp(FIREBASE_CONFIG);
+  const auth=auM.getAuth(app);
+  let db;
+  try{db=fsM.initializeFirestore(app,{localCache:fsM.persistentLocalCache()})}
+  catch(e){db=fsM.getFirestore(app)}
+  if(EMU){const q=new URLSearchParams(location.search);
+          try{auM.connectAuthEmulator(auth,'http://127.0.0.1:'+(q.get('eap')||'9099'),{disableWarnings:true})}catch(e){}
+          try{fsM.connectFirestoreEmulator(db,'127.0.0.1',+(q.get('efp')||'8080'))}catch(e){}}
+  FB.api={setDoc:fsM.setDoc,getDoc:fsM.getDoc,doc:fsM.doc,deleteDoc:fsM.deleteDoc,collection:fsM.collection,onSnapshot:fsM.onSnapshot,getDocs:fsM.getDocs,query:fsM.query,where:fsM.where,limit:fsM.limit,serverTimestamp:fsM.serverTimestamp,
+    signInWithEmailAndPassword:auM.signInWithEmailAndPassword,signOut:auM.signOut,sendPasswordResetEmail:auM.sendPasswordResetEmail,onAuthStateChanged:auM.onAuthStateChanged};
+  FB.app=app;FB.auth=auth;FB.db=db;
+  return auth;
+}
+async function loadMe(uid){
+  const d=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));
+  if(!d.exists())throw new Error('nomember');
+  const v=d.data()||{};
+  if(v.active===false)throw new Error('inactive');
+  FB.me={uid:uid,name:String(v.name||'').trim()||'مستخدم',role:v.role==='owner'?'owner':'editor'};
+}
+function normSettings(v){const o={...DEFAULTS,...(v||{})};if(!Array.isArray(o.terms))o.terms=[...DEFAULTS.terms];delete o.id;return o}
+function normRow(col,d,id){
+  const o={...(d||{}),id:id};
+  if(col==='moves'){o.qty=toNum(o.qty);o.type=(o.type==='out'||o.type==='adjust')?o.type:'in';o.at=o.at&&o.at.toMillis?o.at.toMillis():o.at}
+  if(col==='items'){o.chiller=o.chiller||{};o.part=o.part||{};o.photos=Array.isArray(o.photos)?o.photos:[];o.price=toNum(o.price);o.minQty=toNum(o.minQty)}
+  if(col==='quotes'){o.items=Array.isArray(o.items)?o.items.map(it=>({q:toNum(it&&it.q),desc:String((it&&it.desc)||''),price:toNum(it&&it.price)})):[];o.terms=Array.isArray(o.terms)?o.terms:[];o.no=toNum(o.no);o.vatPct=toNum(o.vatPct)}
+  if(col==='ledger'){o.amount=toNum(o.amount)}
+  return o;
+}
+const COLS=['customers','quotes','ledger','warehouses','items','moves'];
+function startSync(){
+  if(FB.synced)return;FB.synced=true;
+  COLS.forEach(col=>{
+    FB.api.onSnapshot(FB.api.collection(FB.db,col),snap=>{
+      S[col]=snap.docs.map(d=>normRow(col,d.data(),d.id));
+      dirty();softRender();
+    },e=>syncError(e));
+  });
+  FB.api.onSnapshot(FB.api.doc(FB.db,'meta','settings'),snap=>{
+    if(snap.exists())S.settings=normSettings(snap.data());
+    else if(!FB.migrated){FB.migrated=true;migrateLocal()}
+    softRender();
+  },e=>syncError(e));
+  FB.api.onSnapshot(FB.api.doc(FB.db,'users',FB.uid),snap=>{
+    if(snap.exists()){const v=snap.data()||{};FB.me={uid:FB.uid,name:String(v.name||'').trim()||'مستخدم',role:v.role==='owner'?'owner':'editor'};softRender()}
+  },()=>{});
+}
+function syncOk(){if(FB.err){FB.err='';}}
+function syncError(e){
+  const c=(e&&e.code)||'';
+  console.error(e);
+  if(c==='permission-denied'){FB.err='permission';toast('السيرفر رفض الحفظ. راجع الصلاحيات أو كلم المسؤول.')}
+  else{FB.err=c||'error';toast('تعذر الحفظ على السحابة. التغيير متسجل على الموبايل وهيترفع لما النت يرجع.')}
+}
+async function cloudSet(col,rec){
+  try{
+    let data=clean(rec);
+    if(col==='moves'){data.by=FB.uid;data.byName=meName();data.at=FB.api.serverTimestamp();data.qty=toNum(data.qty)}
+    else{data.by=data.by||FB.uid;data.byName=data.byName||meName();if(!data.at)data.at=Date.now()}
+    if(col==='meta'){delete data.id;await FB.api.setDoc(FB.api.doc(FB.db,'meta',rec.id||'settings'),data)}
+    else await FB.api.setDoc(FB.api.doc(FB.db,col,rec.id),data);
+    syncOk();
+  }catch(e){syncError(e)}
+}
+async function cloudDel(col,id){
+  try{await FB.api.deleteDoc(FB.api.doc(FB.db,col,id));syncOk()}catch(e){syncError(e)}
+}
+function addMove(m){
+  const rec={id:uid(),date:today(),type:'in',qty:0,note:'',ts:Date.now(),...m};
+  return put('moves',rec);
+}
+async function migrateLocal(){
+  const L=LOCAL_SNAP;if(!L)return;
+  const has=L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length;
+  if(!has)return;
+  if(!FB.me||FB.me.role!=='owner'){toast('البيانات على السحابة فاضية. أول رفع بيتعمل من حساب المالك.');return}
+  toast('جاري رفع بيانات الموبايل على السحابة…');
+  try{
+    for(const col of COLS){for(const r of (L[col]||[]))await FB.api.setDoc(FB.api.doc(FB.db,col,r.id),clean(r))}
+    const st={...L.settings};delete st.id;
+    await FB.api.setDoc(FB.api.doc(FB.db,'meta','settings'),st);
+    await migratePhotos(L);
+    toast('تم رفع بيانات الموبايل');
+  }catch(e){console.error(e);toast('تعذر رفع البيانات. اتأكد من الصلاحيات.')}
+}
+async function migratePhotos(L){
+  const ids=[];(L.items||[]).forEach(it=>(it.photos||[]).forEach(p=>{if(ids.indexOf(p)<0)ids.push(p)}));
+  for(const id of ids){
+    try{
+      const d=await FB.api.getDoc(FB.api.doc(FB.db,'photos',id));
+      if(d.exists())continue;
+      const p=await PH.get(id);if(!p||!p.full)continue;
+      await savePhotoCloud(id,p.full,p.thumb||p.full,'');
+    }catch(e){}
+  }
+}
+
+/* ============ auth gate UI ============ */
+function gateHTML(){
+  const st=AUTH.state;
+  if(st==='boot')return `<div class="wrap"><div class="card" style="margin-top:60px;text-align:center"><h2>جاري التحميل…</h2><div class="note">بنتأكد من حسابك وبنحمّل البيانات.</div></div></div>`;
+  if(st==='login')return `<div class="wrap"><div class="card" style="margin-top:36px">
+    <h2>تسجيل الدخول</h2>
+    <div class="f"><label for="lemail">البريد الإلكتروني</label><input id="lemail" type="email" inputmode="email" autocomplete="username" dir="ltr"></div>
+    <div class="f"><label for="lpass">كلمة المرور</label><input id="lpass" type="password" autocomplete="current-password" dir="ltr"></div>
+    <div class="btns"><button class="btn pri" data-act="doLogin">دخول</button></div>
+    <div class="note" id="lerr">${esc(AUTH.err||'')}</div>
+    <button class="btn sm" data-act="doReset">نسيت كلمة المرور</button></div></div>`;
+  if(st==='denied')return `<div class="wrap"><div class="card" style="margin-top:36px">
+    <h2>مفيش صلاحية</h2>
+    <div class="note">${esc(AUTH.err||'الحساب مش مضاف في البرنامج')}.</div>
+    <div class="note">ابعت الرقم ده للمسؤول عشان يضيفك:</div>
+    <div class="f"><input dir="ltr" readonly value="${esc(FB.uid||'')}" onclick="this.select()"></div>
+    <button class="btn" data-act="doLogout">تسجيل الخروج</button></div></div>`;
+  if(st==='error')return `<div class="wrap"><div class="card" style="margin-top:36px"><h2>تعذر الاتصال</h2>
+    <div class="note">${esc(AUTH.err||'')}</div><div class="note">اتأكد من النت وحاول تاني.</div>
+    <button class="btn pri" data-act="doReload">إعادة المحاولة</button></div></div>`;
+  return '';
+}
+async function doLogin(){
+  if(AUTH.busy)return;
+  const em=($('#lemail')&&$('#lemail').value||'').trim(), pw=($('#lpass')&&$('#lpass').value||'');
+  if(!em||!pw){AUTH.err='اكتب البريد وكلمة المرور';render();return}
+  AUTH.busy=true;AUTH.err='جاري الدخول…';render();
+  try{await FB.api.signInWithEmailAndPassword(FB.auth,em,pw);AUTH.busy=false}
+  catch(e){
+    AUTH.busy=false;
+    const c=(e&&e.code)||'';
+    AUTH.err=c==='auth/invalid-credential'||c==='auth/wrong-password'?'البريد أو كلمة المرور غلط':c==='auth/user-not-found'?'الحساب ده مش موجود':c==='auth/too-many-requests'?'محاولات كتير، استنى شوية':'تعذر الدخول. اتأكد من النت.';
+    render();
+  }
+}
+async function doLogout(){try{await FB.api.signOut(FB.auth)}catch(e){}}
+async function doReset(){
+  const em=($('#lemail')&&$('#lemail').value||'').trim();
+  if(!em){AUTH.err='اكتب البريد الأول عشان نبعت رابط التغيير';render();return}
+  try{await FB.api.sendPasswordResetEmail(FB.auth,em);toast('بعتنالك رابط تغيير كلمة المرور على البريد')}
+  catch(e){toast('تعذر إرسال الرابط')}
+}
+
+/* ============ photos in the cloud ============ */
+function b64blob(b64){
+  const bin=atob(b64),u=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  return new Blob([u],{type:'image/jpeg'});
+}
+function toB64(b){return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result||'').split(',')[1]||'');fr.onerror=rej;fr.readAsDataURL(b)})}
+async function savePhotoCloud(id,full,thumb,itemId){
+  if(localOnly())return;
+  const base={itemId:itemId||'',by:FB.uid,byName:meName(),mime:'image/jpeg',at:FB.api.serverTimestamp()};
+  const f=await toB64(full), t=await toB64(thumb||full);
+  await FB.api.setDoc(FB.api.doc(FB.db,'photos',id),{...base,data:f,bytes:f.length});
+  await FB.api.setDoc(FB.api.doc(FB.db,'photos',id+'_t'),{...base,data:t,bytes:t.length});
+}
+async function delPhotoCloud(id){
+  if(localOnly())return;
+  try{await FB.api.deleteDoc(FB.api.doc(FB.db,'photos',id));await FB.api.deleteDoc(FB.api.doc(FB.db,'photos',id+'_t'))}catch(e){}
+}
+async function allPhotos(){
+  const map=new Map();
+  (await PH.all()).forEach(r=>map.set(r.id,r));
+  if(!localOnly()){
+    try{
+      const snap=await FB.api.getDocs(FB.api.collection(FB.db,'photos'));
+      snap.docs.forEach(d=>{
+        if(/_t$/.test(d.id))return;
+        const rec=map.get(d.id)||{id:d.id};
+        if(!rec.full)rec.full=b64blob(d.data().data||'');
+        map.set(d.id,rec);
+      });
+    }catch(e){console.error(e)}
+  }
+  return Array.from(map.values());
+}
+
+/* ============ warehouse movement log ============ */
+const LOGF={u:''};
+function logNames(){
+  const m={};S.moves.forEach(x=>{if(x.byName)m[x.byName]=1});return Object.keys(m).sort();
+}
+function logView(){
+  const names=logNames();
+  const all=S.moves.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))||((b.ts||0)-(a.ts||0)));
+  const rows=all.filter(m=>!LOGF.u||m.byName===LOGF.u).slice(0,300);
+  const body=rows.length?rows.map(m=>{
+    const it=itemById(m.itemId),w=S.warehouses.find(x=>x.id===m.whId);
+    return `<div class="mv"><div><div>${MVT[m.type]||m.type} · ${esc(it?it.name:'صنف محذوف')}</div>
+      <div class="d">${fmtDate(m.date)} · ${esc(w?w.name:'')}${m.note?' · '+esc(m.note):''}</div>
+      <div class="d">بواسطة ${esc(m.byName||'غير مسجل')}</div></div>
+      <div class="amt ${m.type==='out'?'out':'in'}">${m.type==='out'?'−':'+'}${n(m.qty)}</div></div>`}).join('')
+    :'<div class="note">لا توجد حركات مسجلة.</div>';
+  return bar('حركة المخزن',backBtn('tab','stock'),'',dig(all.length)+' حركة')+`<div class="stack">
+   <div class="card"><div class="f"><label for="logu">تصفية بالمستخدم</label>
+    <select id="logu" data-log="u"><option value="">كل المستخدمين</option>${names.map(x=>`<option value="${esc(x)}" ${LOGF.u===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+    <div class="note">كل حركة مسجلة باسم اللي عملها، ومينفعش تتعدل أو تتمسح. لو فيه غلط، اعمل حركة عكس.</div></div>
+   <div class="card"><h2>آخر الحركات</h2>${body}</div></div>`;
 }
 
 /* ============ calculations ============ */
@@ -423,11 +671,12 @@ function nav(){
 }
 function render(){
   try{
+    if(AUTH.state!=='ready'&&AUTH.state!=='local'){$('#app').innerHTML=gateHTML();return}
     let h='';
     const v=view.name;
     if(v==='quotes')h=quotesView();else if(v==='quote')h=quoteView();else if(v==='customers')h=customersView();
     else if(v==='customer')h=customerView();else if(v==='statement')h=statementView();
-    else if(v==='stock')h=stockView();else if(v==='wh')h=whView();else if(v==='item')h=itemView();else h=settingsView();
+    else if(v==='stock')h=stockView();else if(v==='wh')h=whView();else if(v==='item')h=itemView();else if(v==='log')h=logView();else h=settingsView();
     $('#app').innerHTML=`<div class="wrap">${h}</div>`+nav();
     if(v==='quotes')quotesList();if(v==='customers')customersList();if(v==='stock')stockList();
     if(v==='wh'||v==='item')hydratePhotos($('#app'));
@@ -503,7 +752,7 @@ function saveDraft(){
     if(!c){c={id:uid(),name:nm,phone:'',address:'',notes:''};if(!put('customers',c))return null;toast('تمت إضافة العميل لقاعدة العملاء')}
     D.customerId=c.id;
   }
-  const o=clean(D);delete o.isNew;o.no=Math.round(toNum(o.no))||S.settings.nextNo;o.vatPct=toNum(o.vatPct);o.items=o.items.map(it=>({q:toNum(it.q),desc:it.desc,price:toNum(it.price)}));
+  const o=clean(D);delete o.isNew;o.no=Math.round(toNum(o.no))||S.settings.nextNo;let g=0;while(S.quotes.some(x=>x.no===o.no&&x.id!==o.id)&&g++<500)o.no++;o.vatPct=toNum(o.vatPct);o.items=o.items.map(it=>({q:toNum(it.q),desc:it.desc,price:toNum(it.price)}));
   if(!put('quotes',o))return null;
   D.no=o.no;D.isNew=false;
   if(o.no>=S.settings.nextNo){S.settings.nextNo=o.no+1;saveSettings()}
@@ -571,7 +820,13 @@ function refreshStmt(){
 function settingsView(){
   const s=S.settings;
   return bar('الإعدادات')+`<div class="stack">
-  ${'<div class="warnbox">البيانات تُحفظ على هذا الجهاز فقط. خذ نسخة احتياطية من الأسفل بانتظام، وقبل مسح بيانات المتصفح أو تغيير الهاتف.</div>'}
+  ${CLOUD?'':`<div class="warnbox">البيانات تُحفظ على هذا الجهاز فقط. خذ نسخة احتياطية من الأسفل بانتظام، وقبل مسح بيانات المتصفح أو تغيير الهاتف.</div>`}
+  ${CLOUD?`<div class="card"><h2>الحساب</h2>
+   <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
+   <div class="spec"><span>الصلاحية</span><b>${isOwner()?'مالك':'مستخدم'}</b></div>
+   <div class="spec"><span>الاتصال</span><b>${FB.offline?'غير متصل':'متصل'}</b></div>
+   <div class="note">${FB.offline?'التغييرات بتتسجل على الموبايل وبتترفع لما النت يرجع.':'البيانات مشتركة بين كل المستخدمين.'}</div>
+   <button class="btn" data-act="doLogout">تسجيل الخروج</button></div>`:''}
   <div class="card"><h2>بيانات الشركة في العروض</h2>
    <div class="f"><label for="s1">اسم الشركة</label><input id="s1" data-s2="company" value="${esc(s.company)}"></div>
    <div class="f"><label for="s2">الإدارة</label><input id="s2" data-s2="dept" value="${esc(s.dept)}"></div>
@@ -663,7 +918,14 @@ const PH={db:null,
 const PHU=new Map();
 async function photoURL(id,full){
   const k=id+(full?'f':'t');if(PHU.has(k))return PHU.get(k);
-  const p=await PH.get(id);if(!p)return '';
+  let p=await PH.get(id);
+  if((!p||(full?!p.full:!p.thumb))&&!localOnly()){
+    try{
+      const d=await FB.api.getDoc(FB.api.doc(FB.db,'photos',full?id:id+'_t'));
+      if(d.exists()){const bb=b64blob(d.data().data||'');p=p||{id:id};if(full)p.full=bb;else p.thumb=bb;await PH.put(id,p.full||bb,p.thumb||bb)}
+    }catch(e){}
+  }
+  if(!p)return '';
   const b=full?(p.full||p.thumb):(p.thumb||p.full);if(!b)return '';
   const u=URL.createObjectURL(b);PHU.set(k,u);return u;
 }
@@ -687,7 +949,7 @@ async function compressPhoto(file){
     const c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.naturalWidth*sc));c.height=Math.max(1,Math.round(im.naturalHeight*sc));
     const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
     return new Promise(r=>c.toBlob(r,'image/jpeg',q))};
-  const full=await draw(1400,0.78), thumb=await draw(320,0.7);
+  const full=await draw(1000,0.72), thumb=await draw(320,0.68);
   return {full,thumb};
 }
 async function addPhotoFiles(files){
@@ -700,6 +962,7 @@ async function addPhotoFiles(files){
       const {full,thumb}=await compressPhoto(f);
       const id='ph'+uid();
       await PH.put(id,full,thumb);
+      try{await savePhotoCloud(id,full,thumb,IT.id)}catch(e){console.error(e)}
       IT.photos.push(id);ok++;
     }catch(e){console.error(e);fail++}
   }
@@ -710,7 +973,7 @@ async function dropPhoto(id){
   if(!IT)return;
   IT.photos=IT.photos.filter(x=>x!==id);
   if(!IT.isNew)put('items',clean(IT));
-  await PH.del(id);render();
+  await PH.del(id);await delPhotoCloud(id);render();
 }
 
 /* ============ warehouse: item card for sharing ============ */
@@ -739,7 +1002,7 @@ function specLine(it){
 function itemCard(it){
   const s=S.settings,ph=(it.photos&&it.photos[0])||'';
   const specs=specRows(it).map(x=>`<div class="s-row"><span>${esc(x[0])}</span><b>${esc(x[1])}</b></div>`).join('');
-  const st=S.warehouses.map(w=>{const q=qAt(it,w.id);return q?`<div class="s-row"><span>${esc(w.name)}</span><b>${fmtQ(q,it.unit)}</b></div>`:''}).join('');
+  const st=AW().map(w=>{const q=qAt(it,w.id);return q?`<div class="s-row"><span>${esc(w.name)}</span><b>${fmtQ(q,it.unit)}</b></div>`:''}).join('');
   return `<div class="sheet">
   <div class="s-top"><div class="s-co">${esc(s.company)}</div><div class="s-title">بطاقة صنف</div></div>
   <div class="s-body">${ph?`<img class="s-photo" data-photo="${esc(ph)}" data-full="1" alt="">`:''}
@@ -808,9 +1071,9 @@ async function itemPdf(it,btn){
 const WHF={tab:'items',q:''};
 let MV=null;
 function stockView(){
-  const t=WHF.tab;
-  return bar('المخازن','','',dig(S.items.length)+' صنف · '+dig(S.warehouses.length)+' مخزن')+`<div class="stack">
-  <div class="seg">${[['items','الأصناف'],['whs','المخازن'],['bal','الأرصدة']].map(([k,l])=>`<button data-act="stTab" data-id="${k}" class="${t===k?'on':''}">${l}</button>`).join('')}</div>
+  const t=WHF.tab;if(t==='log')return logView();
+  return bar('المخازن','','',dig(AI().length)+' صنف · '+dig(AW().length)+' مخزن')+`<div class="stack">
+  <div class="seg">${[['items','الأصناف'],['whs','المخازن'],['bal','الأرصدة'],['log','الحركات']].map(([k,l])=>`<button data-act="stTab" data-id="${k}" class="${t===k?'on':''}">${l}</button>`).join('')}</div>
   ${t==='items'?`<input id="ssearch" type="search" placeholder="بحث بالاسم أو الكود" value="${esc(WHF.q)}"><div id="slist" class="stack" style="padding:0"></div>`:''}
   ${t==='whs'?whsHTML():''}
   ${t==='bal'?balHTML():''}</div>
@@ -829,41 +1092,41 @@ function itemRow(it){
 function stockList(){
   const el=$('#slist');if(!el)return;
   const q=WHF.q.trim().toLowerCase().replace(/[٠-٩]/g,d=>AR.indexOf(d));
-  const list=S.items.filter(it=>!q||(it.name||'').toLowerCase().includes(q)||(it.code||'').toLowerCase().includes(q))
+  const list=AI().filter(it=>!q||(it.name||'').toLowerCase().includes(q)||(it.code||'').toLowerCase().includes(q))
     .sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar'));
   el.innerHTML=list.length?list.map(itemRow).join('')
-    :`<div class="empty">${S.items.length?'لا توجد نتائج مطابقة.':'لا توجد أصناف بعد.<br>اضغط «+ صنف جديد» لإضافة أول شيلر أو قطعة غيار، وتقدر تضيف صور لكل صنف.'}</div>`;
+    :`<div class="empty">${AI().length?'لا توجد نتائج مطابقة.':'لا توجد أصناف بعد.<br>اضغط «+ صنف جديد» لإضافة أول شيلر أو قطعة غيار، وتقدر تضيف صور لكل صنف.'}</div>`;
   hydratePhotos(el);
 }
 function whsHTML(){
-  if(!S.warehouses.length)return `<div class="empty">لا توجد مخازن بعد.<br>اضغط «+ مخزن جديد» لتضيف المخزن الرئيسي أو فرع أو سيارة الصيانة.</div>`;
-  return S.warehouses.map(w=>{
-    const its=S.items.filter(it=>qAt(it,w.id)!==0);
+  if(!AW().length)return `<div class="empty">لا توجد مخازن بعد.<br>اضغط «+ مخزن جديد» لتضيف المخزن الرئيسي أو فرع أو سيارة الصيانة.</div>`;
+  return AW().map(w=>{
+    const its=AI().filter(it=>qAt(it,w.id)!==0);
     const q=its.reduce((a,it)=>a+qAt(it,w.id),0),v=its.reduce((a,it)=>a+qAt(it,w.id)*toNum(it.price),0);
     return `<button class="row" data-act="openWh" data-id="${w.id}"><div class="r1"><b>${esc(w.name)}</b><span class="chip">${dig(its.length)} صنف</span></div>
     <div class="r2">${esc(w.place||'')}</div><div class="r3"><span>الكمية ${n(q)}</span><b>${money(v)}</b></div></button>`}).join('');
 }
 function balHTML(){
-  const totQ=S.items.reduce((a,it)=>a+qAll(it),0),totV=S.items.reduce((a,it)=>a+valAll(it),0);
-  const perWh=S.warehouses.map(w=>{
-    const its=S.items.filter(it=>qAt(it,w.id)!==0);
+  const totQ=AI().reduce((a,it)=>a+qAll(it),0),totV=AI().reduce((a,it)=>a+valAll(it),0);
+  const perWh=AW().map(w=>{
+    const its=AI().filter(it=>qAt(it,w.id)!==0);
     return `<div class="card"><h2>${esc(w.name)}</h2><div class="tiles">
      <div class="tile"><span>أصناف</span><b>${dig(its.length)}</b></div>
      <div class="tile"><span>الكمية</span><b>${n(its.reduce((a,it)=>a+qAt(it,w.id),0))}</b></div>
      <div class="tile"><span>القيمة</span><b>${money(its.reduce((a,it)=>a+qAt(it,w.id)*toNum(it.price),0))}</b></div></div></div>`}).join('');
-  const rows=S.items.map(it=>{
-    const parts=S.warehouses.map(w=>{const q=qAt(it,w.id);return q?esc(w.name)+': '+n(q):''}).filter(Boolean).join(' · ');
+  const rows=AI().map(it=>{
+    const parts=AW().map(w=>{const q=qAt(it,w.id);return q?esc(w.name)+': '+n(q):''}).filter(Boolean).join(' · ');
     return `<div class="spec"><span>${esc(it.name)}${parts?'<br><span style="font-size:11px">'+parts+'</span>':''}</span><b>${fmtQ(qAll(it),it.unit)}</b></div>`}).join('');
   return `<div class="card"><h2>إجمالي المخزون</h2><div class="tiles">
-   <div class="tile"><span>أصناف</span><b>${dig(S.items.length)}</b></div>
+   <div class="tile"><span>أصناف</span><b>${dig(AI().length)}</b></div>
    <div class="tile"><span>إجمالي الكمية</span><b>${n(totQ)}</b></div>
    <div class="tile"><span>القيمة بسعر البيع</span><b>${money(totV)}</b></div></div>
    <div class="note">القيمة = سعر البيع المسجل لكل صنف × الرصيد الحالي.</div></div>
    ${perWh}
-   ${S.items.length?`<div class="card"><h2>الرصيد لكل صنف</h2>${rows}</div>`:''}`;
+   ${AI().length?`<div class="card"><h2>الرصيد لكل صنف</h2>${rows}</div>`:''}`;
 }
 function whView(){
-  const its=S.items.filter(it=>qAt(it,WH.id)!==0).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar'));
+  const its=AI().filter(it=>qAt(it,WH.id)!==0).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar'));
   return bar(esc(WH.name)||'مخزن',backBtn('tab','stock'),`<button class="btn pri sm" data-act="whSave">حفظ</button>`)+`<div class="stack">
   <div class="card"><h2>بيانات المخزن</h2>
    <div class="f"><label for="wn">اسم المخزن</label><input id="wn" data-wh2="name" value="${esc(WH.name)}" placeholder="مثال: المخزن الرئيسي"></div>
@@ -875,7 +1138,7 @@ function whView(){
    <div class="tile"><span>القيمة</span><b>${money(its.reduce((a,it)=>a+qAt(it,WH.id)*toNum(it.price),0))}</b></div></div>
    <button class="btn soft" data-act="newItemHere">+ صنف جديد في هذا المخزن</button></div>
   <div class="card"><h2>أصناف المخزن</h2>${its.length?its.map(it=>`<div class="spec"><span>${esc(it.name)}</span><b>${fmtQ(qAt(it,WH.id),it.unit)}</b></div>`).join(''):'<div class="note">لا توجد أصناف برصيد في هذا المخزن.</div>'}</div>
-  <button class="btn dng" data-act="whDel">حذف المخزن</button>`}</div>`;
+  <button class="btn dng" data-act="whDel">أرشفة المخزن</button>`}</div>`;
 }
 function itemView(){
   const it=IT;
@@ -883,7 +1146,7 @@ function itemView(){
   <div class="card"><h2>صور الصنف</h2><div class="strip">
    ${(it.photos||[]).map(p=>`<div class="pcell"><img data-photo="${esc(p)}" alt=""><button data-act="delPhoto" data-id="${esc(p)}" aria-label="حذف الصورة">×</button></div>`).join('')}
    <button class="addphoto" data-act="addPhotos">+ إضافة<br>صور</button></div>
-   <div class="note">الصور تنضغط وتتحفظ في المتصفح، وبتشتغل من غير نت.</div></div>
+   <div class="note">${CLOUD?'الصور بتنضغط وبتترفع على السحابة، فبتظهر لكل المستخدمين.':'الصور تنضغط وتتحفظ في المتصفح، وبتشتغل من غير نت.'}</div></div>
   <div class="card"><h2>بيانات أساسية</h2>
    <div class="f"><label for="iname">اسم الصنف</label><input id="iname" data-it="name" value="${esc(it.name)}" placeholder="مثال: شيلر كاريير ٣٠ طن"></div>
    <div class="grid2"><div class="f"><label for="icode">الكود</label><input id="icode" class="num" data-it="code" value="${esc(it.code)}"></div>
@@ -907,15 +1170,16 @@ function itemView(){
    <div class="f"><label for="pfi">تركب على (موديلات)</label><input id="pfi" data-sp="fits" value="${esc(it.part.fits)}" placeholder="مثال: كاريير 30XA"></div>
    <div class="f"><label for="por">بلد المنشأ</label><input id="por" data-sp="origin" value="${esc(it.part.origin)}"></div></div>`:''}
   <div class="card"><h2>الأرصدة</h2>
-   ${S.warehouses.length?S.warehouses.map(w=>`<div class="qrow"><span>${esc(w.name)}</span><input class="num" inputmode="decimal" data-qty="${w.id}" value="${esc((it._q&&it._q[w.id]!=null)?it._q[w.id]:qAt(it,w.id))}"></div>`).join(''):'<div class="note">أضف مخزنا أولا من تبويب «المخازن».</div>'}
+   ${AW().length?AW().map(w=>`<div class="qrow"><span>${esc(w.name)}</span><input class="num" inputmode="decimal" data-qty="${w.id}" value="${esc((it._q&&it._q[w.id]!=null)?it._q[w.id]:qAt(it,w.id))}"></div>`).join(''):'<div class="note">أضف مخزنا أولا من تبويب «المخازن».</div>'}
    <div class="spec"><span>الرصيد الحالي</span><b id="itot">${fmtQ(qAll(it),it.unit)}</b></div>
    <div class="spec"><span>القيمة بسعر البيع</span><b id="ival">${money(valAll(it))}</b></div>
    <div class="note">تعديل الرصيد هنا يسجل حركة تسوية بتاريخ اليوم. للحركات اليومية استخدم «وارد» و«منصرف».</div></div>
   ${it.isNew?'':`<div class="card"><h2>حركة المخزن</h2>
    <div class="btns"><button class="btn soft" data-act="mvIn">+ وارد</button><button class="btn soft" data-act="mvOut">− منصرف</button></div>
    ${MV?mvFormHTML():''}
-   <div>${movesOf(it.id).length?movesOf(it.id).slice(0,12).map(m=>`<div class="mv"><div><div>${MVT[m.type]||m.type} · ${esc(whNm(m.whId))}</div><div class="d">${fmtDate(m.date)}${m.note?' · '+esc(m.note):''}</div></div>
-    <div style="text-align:end"><div class="amt ${m.type==='out'?'out':'in'}">${m.type==='out'?'−':'+'}${n(m.qty)}</div><button class="btn sm dng" style="margin-top:4px" data-act="mvDel" data-id="${m.id}">حذف</button></div></div>`).join(''):'<div class="note">لا توجد حركات بعد.</div>'}</div></div>`}
+   <div>${movesOf(it.id).length?movesOf(it.id).slice(0,12).map(m=>`<div class="mv"><div><div>${MVT[m.type]||m.type} · ${esc(whNm(m.whId))}</div><div class="d">${fmtDate(m.date)}${m.note?' · '+esc(m.note):''}</div><div class="d">بواسطة ${esc(m.byName||'غير مسجل')}</div></div>
+    <div style="text-align:end"><div class="amt ${m.type==='out'?'out':'in'}">${m.type==='out'?'−':'+'}${n(m.qty)}</div><button class="btn sm" style="margin-top:4px" data-act="mvRev" data-id="${m.id}">عكس</button></div></div>`).join(''):'<div class="note">لا توجد حركات بعد.</div>'}</div>
+   <button class="btn soft" data-act="goLog">كل الحركات بالأسماء</button></div>`}
   <div class="card"><h2>شير</h2><div class="btns">
    <button class="btn pri" data-act="shareImg">شير كصورة</button>
    <button class="btn" data-act="shareTxt">شير كنص</button>
@@ -923,7 +1187,7 @@ function itemView(){
    <div class="note">الصورة تفتح قائمة المشاركة في الموبايل: واتساب، تليجرام، أو أي تطبيق.</div></div>
   <div class="card"><h2>استخدام</h2><div class="btns">
    <button class="btn soft" data-act="itemToQuote">عرض سعر بالصنف</button>
-   ${it.isNew?'':'<button class="btn dng" data-act="iDel">حذف الصنف</button>'}</div></div>
+   ${it.isNew?'':'<button class="btn dng" data-act="iDel">أرشفة الصنف</button>'}</div></div>
   </div>`;
 }
 function mvFormHTML(){
@@ -931,7 +1195,7 @@ function mvFormHTML(){
   return `<div class="card" style="background:var(--bg)"><h2>${MVT[MV.type]}</h2>
   <div class="grid2"><div class="f"><label for="mvd">التاريخ</label><input id="mvd" type="date" data-mv="date" value="${MV.date}"></div>
   <div class="f"><label for="mvq">الكمية</label><input id="mvq" class="num" inputmode="decimal" data-mv="qty" value="${esc(MV.qty)}"></div></div>
-  <div class="f"><label for="mvw">المخزن</label><select id="mvw" data-mv="whId">${S.warehouses.map(w=>`<option value="${w.id}" ${MV.whId===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
+  <div class="f"><label for="mvw">المخزن</label><select id="mvw" data-mv="whId">${AW().map(w=>`<option value="${w.id}" ${MV.whId===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
   <div class="f"><label for="mvn">ملاحظة (مورد / عميل / رقم فاتورة)</label><input id="mvn" data-mv="note" value="${esc(MV.note)}"></div>
   <div class="btns"><button class="btn pri" data-act="mvSave">حفظ الحركة</button><button class="btn" data-act="mvCancel">إلغاء</button></div></div>`;
 }
@@ -944,7 +1208,7 @@ function newItemObj(whId){
     part:{partNo:'',brand:'',fits:'',origin:''},notes:'',isNew:true,_q:q};
 }
 function mvOpen(type){
-  if(!S.warehouses.length){toast('أضف مخزنا أولا');return}
+  if(!AW().length){toast('أضف مخزنا أولا');return}
   MV={type,date:today(),qty:'',whId:WH?WH.id:S.warehouses[0].id,note:''};render();
 }
 function backupPayload(){
@@ -957,7 +1221,7 @@ async function backupFull(btn){
     if(!window.JSZip)throw new Error('zip');
     const z=new JSZip();
     z.file('data.json',JSON.stringify(backupPayload()));
-    const recs=await PH.all();
+    const recs=await allPhotos();
     let cnt=0;
     recs.forEach(r=>{if(r.full){z.file('photos/'+r.id+'.jpg',r.full);cnt++}});
     const blob=await z.generateAsync({type:'blob'});
@@ -980,17 +1244,19 @@ async function restoreFromFile(file){
       o=JSON.parse(await file.text());
     }
     if(!o||typeof o!=='object')throw new Error('bad');
+    if(CLOUD&&!isOwner()){toast('الاسترجاع الكامل متاح لحساب المالك فقط');return}
     const known=['customers','quotes','ledger','warehouses','items'].filter(k=>Array.isArray(o[k])).length;
     if(!known)throw new Error('bad');
     S=normalize(o);
     if(!lsSave())throw new Error('save');
+    if(!localOnly())await pushAll(S);
     if(isZip){
       const z=await JSZip.loadAsync(file);
       const photos=z.file(/^photos\/.+\.(jpg|jpeg)$/);
       for(const pf of photos){
         const id=pf.name.replace(/^photos\//,'').replace(/\.(jpg|jpeg)$/i,'');
         const b=await pf.async('blob');
-        try{await PH.put(id,b,b)}catch(e){}
+        try{await PH.put(id,b,b);await savePhotoCloud(id,b,b,'')}catch(e){}
       }
     }
     dirty();toast('تم استرجاع النسخة');render();
@@ -999,6 +1265,11 @@ async function restoreFromFile(file){
 
 /* ============ events ============ */
 const acts={
+  doLogin(){doLogin()},
+  doLogout(){doLogout()},
+  doReset(){doReset()},
+  doReload(){location.reload()},
+  goLog(){go('log')},
   tab(d){if(d.id==='quotes')go('quotes');else if(d.id==='stock')go('stock');else if(d.id==='customers')go('customers');else go('settings')},
   qfilter(d){F.st=d.id;render()},
   newQuote(){D=newQuote();go('quote')},
@@ -1009,7 +1280,7 @@ const acts={
   qSave(){if(saveDraft()){toast('تم حفظ العرض');render()}},
   async qPdf(d,b){const o=saveDraft();if(!o)return;await exportPdf(quoteDoc(o),`عرض-سعر-${o.no}.pdf`,b)},
   async qWord(d,b){const o=saveDraft();if(!o)return;await exportDocx(quoteDocx(o),`عرض-سعر-${o.no}.docx`,b)},
-  qCharge(){const o=saveDraft();if(!o)return;if(!put('ledger',{id:uid(),customerId:o.customerId,date:o.date,type:'charge',amount:totals(o).total,desc:'عرض سعر رقم '+o.no+(o.items[0]&&o.items[0].desc?' - '+o.items[0].desc.split('\n')[0].slice(0,60):''),quoteId:o.id,ts:Date.now()}))return;
+  qCharge(){const o=saveDraft();if(!o)return;if(S.ledger.some(e=>e.quoteId===o.id)){toast('العرض ده مرحّل بالفعل على حساب العميل');return}if(!put('ledger',{id:uid(),customerId:o.customerId,date:o.date,type:'charge',amount:totals(o).total,desc:'عرض سعر رقم '+o.no+(o.items[0]&&o.items[0].desc?' - '+o.items[0].desc.split('\n')[0].slice(0,60):''),quoteId:o.id,ts:Date.now()}))return;
     if(o.status==='draft'||o.status==='sent'){D.status='won';o.status='won';put('quotes',o)}toast('تم الترحيل لحساب العميل');render()},
   qDup(){const o=saveDraft();if(!o)return;D={...clean(o),id:uid(),no:S.settings.nextNo,date:today(),status:'draft',isNew:true};toast('نسخة جديدة جاهزة للتعديل');render();window.scrollTo(0,0)},
   qDel(d,b){confirmTap(b,()=>{S.ledger.filter(e=>e.quoteId===D.id).forEach(e=>del('ledger',e.id));del('quotes',D.id);go('quotes')})},
@@ -1032,12 +1303,12 @@ const acts={
   iSave(){if(!IT.name.trim()){toast('اكتب اسم الصنف');return}
     const adj=IT._q||{};
     Object.keys(adj).forEach(w=>{const v=toNum(adj[w]),cur=qAt(IT,w),df=Math.round((v-cur)*1000)/1000;
-      if(df)S.moves.push({id:uid(),itemId:IT.id,whId:w,date:today(),type:df>0?'in':'out',qty:Math.abs(df),note:'تسوية رصيد',ts:Date.now()})});
+      if(df)addMove({itemId:IT.id,whId:w,type:df>0?'in':'out',qty:Math.abs(df),note:'تسوية رصيد'})});
     const o=clean(IT);delete o.isNew;delete o._q;
     o.price=toNum(o.price);o.minQty=toNum(o.minQty);
     if(!put('items',o))return;
     dirty();IT.isNew=false;IT._q={};toast('تم حفظ الصنف');render()},
-  iDel(d,b){confirmTap(b,()=>{S.moves.filter(m=>m.itemId===IT.id).forEach(m=>del('moves',m.id));(IT.photos||[]).forEach(p=>PH.del(p));del('items',IT.id);dirty();go('stock')})},
+  iDel(d,b){confirmTap(b,()=>{const o=clean(IT);delete o._q;delete o.isNew;o.archived=true;if(!put('items',o))return;toast('تم أرشفة الصنف، وحركاته محفوظة');dirty();go('stock')})},
   addPhotos(){$('#photofile').click()},
   delPhoto(d,b){confirmTap(b,()=>{dropPhoto(d.id)})},
   shareImg(d,b){shareItemImage(IT,b)},
@@ -1049,16 +1320,16 @@ const acts={
   openWh(d){const w=S.warehouses.find(x=>x.id===d.id);if(!w)return;WH=clean(w);go('wh')},
   whSave(){if(!WH.name.trim()){toast('اكتب اسم المخزن');return}
     const o=clean(WH);delete o.isNew;if(!put('warehouses',o))return;WH.isNew=false;toast('تم حفظ المخزن');render()},
-  whDel(d,b){confirmTap(b,()=>{S.moves.filter(m=>m.whId===WH.id).forEach(m=>del('moves',m.id));del('warehouses',WH.id);dirty();go('stock')})},
+  whDel(d,b){confirmTap(b,()=>{const o=clean(WH);delete o.isNew;o.archived=true;if(!put('warehouses',o))return;toast('تم أرشفة المخزن، وحركاته محفوظة');dirty();go('stock')})},
   mvIn(){mvOpen('in')},
   mvOut(){mvOpen('out')},
   mvCancel(){MV=null;render()},
   mvSave(){const q=toNum(MV.qty);if(!q){toast('اكتب الكمية');return}
     if(!MV.whId){toast('اختر المخزن');return}
     if(MV.type==='out'&&q>qAt(IT,MV.whId)){toast('الكمية أكبر من الرصيد المتاح في هذا المخزن');return}
-    if(!put('moves',{id:uid(),itemId:IT.id,whId:MV.whId,date:MV.date||today(),type:MV.type,qty:q,note:MV.note||'',ts:Date.now()}))return;
+    if(!addMove({itemId:IT.id,whId:MV.whId,date:MV.date||today(),type:MV.type,qty:q,note:MV.note||''}))return;
     MV=null;dirty();toast('تم تسجيل الحركة');render()},
-  mvDel(d,b){confirmTap(b,()=>{del('moves',d.id);dirty();render()})},
+  mvRev(d,b){confirmTap(b,()=>{const m=S.moves.find(x=>x.id===d.id);if(!m)return;if(!addMove({itemId:m.itemId,whId:m.whId,date:today(),type:m.type==='out'?'in':'out',qty:m.qty,note:'عكس حركة '+m.date}))return;toast('تم تسجيل حركة عكس');dirty();render()})},
   async backupFull(d,b){await backupFull(b)},
   async backup(){await saveFile(`نسخة-احتياطية-${today()}.json`,JSON.stringify(backupPayload()))},
   restore(){$('#importfile').click()}
@@ -1075,7 +1346,7 @@ document.addEventListener('input',e=>{
   if(t.dataset.wh2){WH[t.dataset.wh2]=t.value;return}
   if(t.dataset.mv){MV[t.dataset.mv]=t.value;return}
   if(t.dataset.qty!=null){IT._q=IT._q||{};IT._q[t.dataset.qty]=t.value;
-    const tot=S.warehouses.reduce((a,w)=>a+(IT._q[w.id]!=null?toNum(IT._q[w.id]):qAt(IT,w.id)),0);
+    const tot=AW().reduce((a,w)=>a+(IT._q[w.id]!=null?toNum(IT._q[w.id]):qAt(IT,w.id)),0);
     const e1=$('#itot');if(e1)e1.textContent=fmtQ(tot,IT.unit);
     const e2=$('#ival');if(e2)e2.textContent=money(tot*toNum(IT.price));
     return}
@@ -1094,6 +1365,7 @@ document.addEventListener('change',e=>{
   if(t.dataset.f==='status'||t.dataset.f==='date'){D[t.dataset.f]=t.value;refreshPreview()}
   if(t.id==='importfile'&&t.files[0]){restoreFromFile(t.files[0]);t.value='';return}
   if(t.id==='photofile'&&t.files&&t.files.length){addPhotoFiles(t.files);t.value='';return}
+  if(t.id==='logu'){LOGF.u=t.value;render();return}
   if(t.id==='icat'){IT.cat=t.value;render();return}
 });
 render();initStore();

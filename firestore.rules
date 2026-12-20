@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function member() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && myDoc().active == true;
+    }
+
+    // الحسابات: تُدار من لوحة فايربيز فقط، مفيش كتابة من التطبيق
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || member());
+      allow write: if false;
+    }
+
+    match /meta/{docId} {
+      allow read: if member();
+      allow write: if member();
+    }
+
+    match /customers/{id} {
+      allow read: if member();
+      allow write: if member();
+    }
+    match /warehouses/{id} {
+      allow read: if member();
+      allow write: if member();
+    }
+    match /items/{id} {
+      allow read: if member();
+      allow write: if member();
+    }
+    match /quotes/{id} {
+      allow read: if member();
+      allow create, update: if member() && request.resource.data.no is number;
+      allow delete: if member();
+    }
+    match /ledger/{id} {
+      allow read: if member();
+      allow create, update: if member() && request.resource.data.amount is number;
+      allow delete: if member();
+    }
+
+    // حركات المخزن: إنشاء فقط، وباسم صاحب الحساب نفسه، ومينفعش تتعدل أو تتمسح
+    match /moves/{id} {
+      allow read: if member();
+      allow create: if member()
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.byName == myDoc().name
+        && request.resource.data.at == request.time
+        && request.resource.data.qty is number
+        && request.resource.data.qty > 0
+        && request.resource.data.type in ['in', 'out', 'adjust']
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 300;
+      allow update, delete: if false;
+    }
+
+    match /photos/{id} {
+      allow read: if member();
+      allow create, update: if member()
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 700000;
+      allow delete: if member();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
