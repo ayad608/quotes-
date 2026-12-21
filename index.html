@@ -217,6 +217,12 @@ const FB={api:null,auth:null,db:null,uid:'',me:null,offline:!navigator.onLine,er
 let AUTH={state:CLOUD?'boot':'local',err:'',busy:false};
 let LOCAL_SNAP=null;
 let MIG={on:false,done:0,total:0,failed:0,err:''};
+let BOOT_T1=null,BOOT_T2=null;
+function bootWatch(){
+  clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);
+  BOOT_T1=setTimeout(()=>{if(AUTH.state==='boot'){AUTH.slow=1;render()}},8000);
+  BOOT_T2=setTimeout(()=>{if(AUTH.state==='boot'){AUTH.slow=2;render()}},18000);
+}
 const LS='quotes-app-v1';
 function lsSave(){
   try{localStorage.setItem(LS,JSON.stringify(S));return true}
@@ -287,15 +293,20 @@ async function initStore(){
   window.addEventListener('offline',()=>{FB.offline=true;if(AUTH.state==='ready')render()});
   if(!CLOUD){AUTH.state='local';render();return}
   AUTH.state='boot';render();
+  bootWatch();
   let auth;
-  try{auth=await initFirebase()}
-  catch(e){console.error(e);AUTH={state:'error',err:(e&&e.message)||'تعذر تحميل مكتبة فايربيز',busy:false};render();return}
+  try{
+    auth=await Promise.race([initFirebase(),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),25000))]);
+    clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);
+  }
+  catch(e){console.error(e);clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);AUTH={state:'error',err:(e&&e.message==='timeout')?'التحميل واخد وقت طويل. اتأكد إن النت شغال وجرب تاني.':'تعذر تحميل البرنامج. اتأكد إن النت شغال وجرب تاني.',busy:false};render();return}
   FB.api.onAuthStateChanged(auth,async u=>{
-    if(!u){FB.uid='';FB.me=null;FB.synced=false;AUTH.state='login';render();return}
+    clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);
+    if(!u){FB.uid='';FB.me=null;FB.synced=false;AUTH={state:'login',err:'',busy:false,slow:0};render();return}
     FB.uid=u.uid;
     try{await loadMe(u.uid)}
     catch(e){AUTH={state:'denied',err:(e&&e.message==='inactive')?'الحساب موقوف':'الحساب مش مضاف في البرنامج',busy:false};render();return}
-    AUTH={state:'ready',err:'',busy:false};
+    AUTH={state:'ready',err:'',busy:false,slow:0};
     try{
       const L=LOCAL_SNAP,key='quotes-migrated-'+FIREBASE_CONFIG.projectId;
       if(L&&(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length)&&localStorage.getItem(key)!=='done')MIG={on:true,done:0,total:0,failed:0,err:''};
@@ -473,7 +484,10 @@ function migHTML(){
 /* ============ auth gate UI ============ */
 function gateHTML(){
   const st=AUTH.state;
-  if(st==='boot')return `<div class="wrap"><div class="card" style="margin-top:60px;text-align:center"><h2>جاري التحميل…</h2><div class="note">بنتأكد من حسابك وبنحمّل البيانات.</div></div></div>`;
+  if(st==='boot')return `<div class="wrap"><div class="card" style="margin-top:60px;text-align:center"><h2>جاري التحميل…</h2>
+    <div class="note">${AUTH.slow===2?'النت بطيء والتحميل واقف. اضغط إعادة المحاولة، ولو الكلام ده بيتكرر اتأكد إن النت شغال.':'بنتأكد من حسابك وبنحمّل البيانات.'}</div>
+    ${AUTH.slow?`<div class="btns"><button class="btn pri" data-act="doReload">إعادة المحاولة</button></div>`:''}
+    <div class="note" style="opacity:.6">لو الشاشة وقفت أكتر من ١٥ ثانية، اقفل التطبيق وافتحه تاني.</div></div></div>`;
   if(st==='login')return `<div class="wrap"><div class="card" style="margin-top:36px">
     <h2>تسجيل الدخول</h2>
     <div class="f"><label for="lemail">البريد الإلكتروني</label><input id="lemail" type="email" inputmode="email" autocomplete="username" dir="ltr"></div>
