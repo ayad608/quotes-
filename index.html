@@ -216,6 +216,7 @@ const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
 const FB={api:null,auth:null,db:null,uid:'',me:null,offline:!navigator.onLine,err:'',synced:false,migrated:false};
 let AUTH={state:CLOUD?'boot':'local',err:'',busy:false};
 let LOCAL_SNAP=null;
+let MIG={on:false,done:0,total:0,failed:0,err:''};
 const LS='quotes-app-v1';
 function lsSave(){
   try{localStorage.setItem(LS,JSON.stringify(S));return true}
@@ -295,6 +296,10 @@ async function initStore(){
     try{await loadMe(u.uid)}
     catch(e){AUTH={state:'denied',err:(e&&e.message==='inactive')?'الحساب موقوف':'الحساب مش مضاف في البرنامج',busy:false};render();return}
     AUTH={state:'ready',err:'',busy:false};
+    try{
+      const L=LOCAL_SNAP,key='quotes-migrated-'+FIREBASE_CONFIG.projectId;
+      if(L&&(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length)&&localStorage.getItem(key)!=='done')MIG={on:true,done:0,total:0,failed:0,err:''};
+    }catch(e){}
     render();startSync();
   });
 }
@@ -356,7 +361,7 @@ function startSync(){
     },e=>syncError(e));
   });
   FB.api.onSnapshot(FB.api.doc(FB.db,'meta','settings'),snap=>{
-    if(snap.exists())S.settings=normSettings(snap.data());
+    if(snap.exists()){S.settings=normSettings(snap.data());MIG={on:false}}
     else if(!FB.migrated){FB.migrated=true;migrateLocal()}
     softRender();
   },e=>syncError(e));
@@ -371,15 +376,25 @@ function syncError(e){
   if(c==='permission-denied'){FB.err='permission';toast('السيرفر رفض الحفظ. راجع الصلاحيات أو كلم المسؤول.')}
   else{FB.err=c||'error';toast('تعذر الحفظ على السحابة. التغيير متسجل على الموبايل وهيترفع لما النت يرجع.')}
 }
-async function cloudSet(col,rec){
+async function pushRecord(col,rec){
   try{
     let data=clean(rec);
-    if(col==='moves'){data.by=FB.uid;data.byName=meName();data.at=FB.api.serverTimestamp();data.qty=toNum(data.qty)}
+    if(col==='moves'){
+      data.by=FB.uid;data.byName=meName();data.at=FB.api.serverTimestamp();
+      data.qty=toNum(data.qty);if(!data.type)data.type='in';
+      data.note=String(data.note==null?'':data.note).slice(0,300);
+      if(!data.date)data.date=today();
+    }else if(col==='meta'){delete data.id}
     else{data.by=data.by||FB.uid;data.byName=data.byName||meName();if(!data.at)data.at=Date.now()}
-    if(col==='meta'){delete data.id;await FB.api.setDoc(FB.api.doc(FB.db,'meta',rec.id||'settings'),data)}
+    if(col==='meta')await FB.api.setDoc(FB.api.doc(FB.db,'meta',rec.id||'settings'),data);
     else await FB.api.setDoc(FB.api.doc(FB.db,col,rec.id),data);
-    syncOk();
-  }catch(e){syncError(e)}
+    return true;
+  }catch(e){console.error('push failed',col,rec&&rec.id,e);return false}
+}
+async function cloudSet(col,rec){
+  const ok=await pushRecord(col,rec);
+  if(ok){syncOk()}
+  else{FB.err='write';toast('تعذر الحفظ على السحابة. اتأكد من النت وحاول تاني.')}
 }
 async function cloudDel(col,id){
   try{await FB.api.deleteDoc(FB.api.doc(FB.db,col,id));syncOk()}catch(e){syncError(e)}
@@ -390,17 +405,38 @@ function addMove(m){
 }
 async function migrateLocal(){
   const L=LOCAL_SNAP;if(!L)return;
+  const key='quotes-migrated-'+FIREBASE_CONFIG.projectId;
   const has=L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length;
-  if(!has)return;
-  if(!FB.me||FB.me.role!=='owner'){toast('البيانات على السحابة فاضية. أول رفع بيتعمل من حساب المالك.');return}
-  toast('جاري رفع بيانات الموبايل على السحابة…');
-  try{
-    for(const col of COLS){for(const r of (L[col]||[]))await FB.api.setDoc(FB.api.doc(FB.db,col,r.id),clean(r))}
-    const st={...L.settings};delete st.id;
-    await FB.api.setDoc(FB.api.doc(FB.db,'meta','settings'),st);
-    await migratePhotos(L);
-    toast('تم رفع بيانات الموبايل');
-  }catch(e){console.error(e);toast('تعذر رفع البيانات. اتأكد من الصلاحيات.')}
+  if(!has){try{localStorage.setItem(key,'empty')}catch(e){}MIG={on:false};return}
+  if(!FB.me||FB.me.role!=='owner'){MIG={on:false};toast('البيانات على السحابة فاضية. أول رفع بيتعمل من حساب المالك.');return}
+  if(localStorage.getItem(key)==='done'){MIG={on:false};return}
+  const total=COLS.reduce((a,c)=>a+((L[c]||[]).length),0)+1;
+  MIG={on:true,done:0,total:total,failed:0,err:''};
+  softRender();
+  let fail=0,done=0;
+  for(const col of COLS){
+    for(const r of (L[col]||[])){
+      const ok=await pushRecord(col,r);
+      done++;if(!ok)fail++;
+      MIG.done=done;MIG.failed=fail;
+      if(done%8===0)softRender();
+    }
+  }
+  await migratePhotos(L);
+  if(!fail){
+    const okS=await pushRecord('meta',{id:'settings',...L.settings});
+    done++;MIG.done=done;
+    if(!okS)fail++;
+  }
+  if(fail){
+    MIG={on:true,done:done,total:total,failed:fail,err:'فيه '+dig(fail)+' سجل ما اترفعش. بياناتك لسه على الموبايل ومش ضايعة.'};
+    toast('الرفع وقف في النص. اضغط إعادة المحاولة.');
+  }else{
+    try{localStorage.setItem(key,'done')}catch(e){}
+    MIG={on:false};
+    toast('تم رفع بيانات الموبايل على السحابة');
+  }
+  softRender();
 }
 async function migratePhotos(L){
   const ids=[];(L.items||[]).forEach(it=>(it.photos||[]).forEach(p=>{if(ids.indexOf(p)<0)ids.push(p)}));
@@ -410,8 +446,19 @@ async function migratePhotos(L){
       if(d.exists())continue;
       const p=await PH.get(id);if(!p||!p.full)continue;
       await savePhotoCloud(id,p.full,p.thumb||p.full,'');
-    }catch(e){}
+    }catch(e){console.error('photo migrate',e)}
   }
+}
+function migHTML(){
+  const p=MIG.total?Math.min(100,Math.round(MIG.done*100/MIG.total)):0;
+  return `<div class="wrap"><div class="card" style="margin-top:46px;text-align:center">
+   <h2>بنرفع بيانات موبايلك على السحابة</h2>
+   <div class="note">${dig(MIG.done)} من ${dig(MIG.total)}</div>
+   <div style="height:10px;background:#dbe6ec;border-radius:6px;overflow:hidden;margin:14px 0"><div style="height:100%;width:${p}%;background:#0a6c8b"></div></div>
+   ${MIG.failed?`<div class="warnbox">${esc(MIG.err||'')}</div>
+   <div class="btns"><button class="btn pri" data-act="migRetry">إعادة المحاولة</button></div>
+   <div class="note">متسيبش الصفحة قبل ما الرفع يخلص.</div>`:'<div class="note">متقفلش البرنامج دلوقتي. العملاء والعروض والأرصدة بتترفع مرة واحدة.</div>'}
+  </div></div>`;
 }
 
 /* ============ auth gate UI ============ */
@@ -672,6 +719,7 @@ function nav(){
 function render(){
   try{
     if(AUTH.state!=='ready'&&AUTH.state!=='local'){$('#app').innerHTML=gateHTML();return}
+    if(MIG.on&&AUTH.state==='ready'){$('#app').innerHTML=migHTML();return}
     let h='';
     const v=view.name;
     if(v==='quotes')h=quotesView();else if(v==='quote')h=quoteView();else if(v==='customers')h=customersView();
@@ -1266,6 +1314,7 @@ async function restoreFromFile(file){
 /* ============ events ============ */
 const acts={
   doLogin(){doLogin()},
+  migRetry(){migrateLocal()},
   doLogout(){doLogout()},
   doReset(){doReset()},
   doReload(){location.reload()},
