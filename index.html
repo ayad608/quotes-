@@ -303,7 +303,7 @@ async function initStore(){
   FB.api.onAuthStateChanged(auth,async u=>{
     clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);
     if(!u){FB.uid='';FB.me=null;FB.synced=false;AUTH={state:'login',err:'',busy:false,slow:0};render();return}
-    FB.uid=u.uid;
+    FB.uid=u.uid;FB.email=u.email||'';
     try{await loadMe(u.uid)}
     catch(e){AUTH={state:'denied',err:(e&&e.message==='inactive')?'الحساب موقوف':'الحساب مش مضاف في البرنامج',busy:false};render();return}
     AUTH={state:'ready',err:'',busy:false,slow:0};
@@ -346,12 +346,28 @@ async function initFirebase(){
   FB.app=app;FB.auth=auth;FB.db=db;
   return auth;
 }
+function normRole(v){
+  const r=String(v==null?'':v).trim().toLowerCase();
+  if(r==='owner'||r==='admin'||r==='administrator'||r==='مالك'||r==='مدير'||r==='أدمن')return 'owner';
+  if(r==='viewer'||r==='view'||r==='read'||r==='مشاهدة'||r==='مشاهد')return 'viewer';
+  return 'editor';
+}
+function meFromData(uid,v){
+  v=v||{};
+  const nm=String(v.name||v.Name||v.displayName||v['الاسم']||'').trim()||'مستخدم';
+  let dump='';
+  try{dump=Object.keys(v).map(k=>k+'='+String(v[k])).join(' · ')}catch(e){}
+  return {uid:uid,name:nm,role:normRole(v.role!=null?v.role:v.Role),
+    rawName:String(v.name!=null?v.name:(v.Name!=null?v.Name:'')),
+    rawRole:String(v.role!=null?v.role:(v.Role!=null?v.Role:'')),
+    raw:dump,active:v.active};
+}
 async function loadMe(uid){
   const d=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));
   if(!d.exists())throw new Error('nomember');
   const v=d.data()||{};
   if(v.active===false)throw new Error('inactive');
-  FB.me={uid:uid,name:String(v.name||'').trim()||'مستخدم',role:v.role==='owner'?'owner':'editor'};
+  FB.me=meFromData(uid,v);
 }
 function normSettings(v){const o={...DEFAULTS,...(v||{})};if(!Array.isArray(o.terms))o.terms=[...DEFAULTS.terms];delete o.id;return o}
 function normRow(col,d,id){
@@ -378,7 +394,7 @@ function startSync(){
     softRender();
   },e=>syncError(e));
   FB.api.onSnapshot(FB.api.doc(FB.db,'users',FB.uid),snap=>{
-    if(snap.exists()){const v=snap.data()||{};FB.me={uid:FB.uid,name:String(v.name||'').trim()||'مستخدم',role:v.role==='owner'?'owner':'editor'};softRender()}
+    if(snap.exists()){FB.me=meFromData(FB.uid,snap.data()||{});softRender()}
   },()=>{});
 }
 function syncOk(){if(FB.err){FB.err='';}}
@@ -901,7 +917,10 @@ function settingsView(){
   ${CLOUD?'':`<div class="warnbox">البيانات تُحفظ على هذا الجهاز فقط. خذ نسخة احتياطية من الأسفل بانتظام، وقبل مسح بيانات المتصفح أو تغيير الهاتف.</div>`}
   ${CLOUD?`<div class="card"><h2>الحساب</h2>
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
-   <div class="spec"><span>الصلاحية</span><b>${isOwner()?'مالك':'مستخدم'}</b></div>
+   <div class="spec"><span>البريد</span><b dir="ltr">${esc(FB.email||'')}</b></div>
+   <div class="spec"><span>الصلاحية</span><b>${isOwner()?'مالك':(FB.me&&FB.me.role==='viewer'?'مشاهدة':'مستخدم')}</b></div>
+   <div class="spec"><span>المسجل في فايربيز</span><b>${esc((FB.me&&FB.me.rawName)||'—')} · ${esc((FB.me&&FB.me.rawRole)||'—')}</b></div>
+   <div class="note" style="font-size:11px;direction:ltr;text-align:left">${esc((FB.me&&FB.me.raw)||'')}</div>
    <div class="spec"><span>الاتصال</span><b>${FB.offline?'غير متصل':'متصل'}</b></div>
    <div class="spec"><span>بيانات محفوظة على الموبايل</span><b>${dig(localCounts().q)} عرض · ${dig(localCounts().c)} عميل</b></div>
    <div class="spec"><span>حالة رفع بيانات الموبايل</span><b>${esc(migFlag()==='done'?'تم الرفع':(migFlag()==='empty'?'مفيش بيانات':'لم يتم'))}</b></div>
