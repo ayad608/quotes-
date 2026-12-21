@@ -234,24 +234,24 @@ function normalize(o){
   const arr=v=>Array.isArray(v)?v:[];
   const out={settings:{...DEFAULTS,...((o&&o.settings&&typeof o.settings==='object')?o.settings:{})},customers:[],quotes:[],ledger:[]};
   if(!Array.isArray(out.settings.terms))out.settings.terms=[...DEFAULTS.terms];
-  arr(o&&o.customers).forEach(c=>{if(!c||typeof c!=='object'||!c.id)return;
-    out.customers.push({id:str(c.id),name:str(c.name),phone:str(c.phone),address:str(c.address),notes:str(c.notes)})});
-  arr(o&&o.quotes).forEach(q=>{if(!q||typeof q!=='object'||!q.id)return;
-    out.quotes.push({id:str(q.id),no:num(q.no),date:str(q.date)||today(),customerId:str(q.customerId),customerName:str(q.customerName),
+  arr(o&&o.customers).forEach((c,i)=>{if(!c||typeof c!=='object')return;
+    out.customers.push({id:str(c.id)||autoId('c',i,c),name:str(c.name),phone:str(c.phone),address:str(c.address),notes:str(c.notes)})});
+  arr(o&&o.quotes).forEach((q,i)=>{if(!q||typeof q!=='object')return;
+    out.quotes.push({id:str(q.id)||autoId('q',i,q),no:num(q.no),date:str(q.date)||today(),customerId:str(q.customerId),customerName:str(q.customerName),
       items:arr(q.items).map(it=>({q:num(it&&it.q),desc:str(it&&it.desc),price:num(it&&it.price)})),
       terms:arr(q.terms).map(x=>str(x)),status:str(q.status)||'draft',vatPct:num(q.vatPct)})});
-  arr(o&&o.ledger).forEach(e=>{if(!e||typeof e!=='object'||!e.id)return;
-    const row={id:str(e.id),customerId:str(e.customerId),date:str(e.date),type:e.type==='payment'?'payment':'charge',amount:num(e.amount),desc:str(e.desc)};
+  arr(o&&o.ledger).forEach((e,i)=>{if(!e||typeof e!=='object')return;
+    const row={id:str(e.id)||autoId('l',i,e),customerId:str(e.customerId),date:str(e.date),type:e.type==='payment'?'payment':'charge',amount:num(e.amount),desc:str(e.desc)};
     if(e.quoteId)row.quoteId=str(e.quoteId);
     if(e.ts)row.ts=num(e.ts);
     out.ledger.push(row)});
   out.warehouses=[];out.items=[];out.moves=[];
-  arr(o&&o.warehouses).forEach(w=>{if(!w||typeof w!=='object'||!w.id)return;
-    out.warehouses.push({id:str(w.id),name:str(w.name),place:str(w.place),notes:str(w.notes)})});
-  arr(o&&o.items).forEach(it=>{if(!it||typeof it!=='object'||!it.id)return;
+  arr(o&&o.warehouses).forEach((w,i)=>{if(!w||typeof w!=='object')return;
+    out.warehouses.push({id:str(w.id)||autoId('w',i,w),name:str(w.name),place:str(w.place),notes:str(w.notes)})});
+  arr(o&&o.items).forEach((it,i)=>{if(!it||typeof it!=='object')return;
     const c=(it.chiller&&typeof it.chiller==='object')?it.chiller:{};
     const p2=(it.part&&typeof it.part==='object')?it.part:{};
-    out.items.push({id:str(it.id),code:str(it.code),name:str(it.name),
+    out.items.push({id:str(it.id)||autoId('i',i,it),code:str(it.code),name:str(it.name),
       cat:['chiller','part','other'].indexOf(it.cat)>=0?it.cat:'other',
       unit:str(it.unit)||'قطعة',price:num(it.price),minQty:num(it.minQty),notes:str(it.notes),
       photos:arr(it.photos).map(x=>str(x)).filter(Boolean),
@@ -259,8 +259,8 @@ function normalize(o){
         refrigerant:str(c.refrigerant),power:str(c.power),compressor:str(c.compressor),
         condition:str(c.condition),year:str(c.year)},
       part:{partNo:str(p2.partNo),brand:str(p2.brand),fits:str(p2.fits),origin:str(p2.origin)}})});
-  arr(o&&o.moves).forEach(m=>{if(!m||typeof m!=='object'||!m.id)return;
-    out.moves.push({id:str(m.id),itemId:str(m.itemId),whId:str(m.whId),date:str(m.date)||today(),
+  arr(o&&o.moves).forEach((m,i)=>{if(!m||typeof m!=='object')return;
+    out.moves.push({id:str(m.id)||autoId('m',i,m),itemId:str(m.itemId),whId:str(m.whId),date:str(m.date)||today(),
       type:m.type==='out'?'out':'in',qty:num(m.qty),note:str(m.note),ts:num(m.ts)})});
   ['customers','quotes','ledger','warehouses','items','moves'].forEach(col=>{
     const byId={};arr(o&&o[col]).forEach(r=>{if(r&&r.id)byId[r.id]=r});
@@ -270,6 +270,8 @@ function normalize(o){
 }
 function lsLoad(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o)S=normalize(o)}catch(e){}}
 const clean=o=>JSON.parse(JSON.stringify(o));
+const h32=s=>{let h=0;for(let i=0;i<s.length;i++){h=(h*31+s.charCodeAt(i))|0}return Math.abs(h).toString(36)};
+const autoId=(col,i,o)=>'auto-'+col+'-'+i+'-'+h32(String((o&&o.name)||(o&&o.desc)||(o&&o.no)||'')+'|'+String((o&&o.phone)||'')+'|'+String((o&&o.amount)||''));
 function put(col,obj){
   const rec=clean(obj),a=S[col],i=a.findIndex(x=>x.id===rec.id);if(i<0)a.push(rec);else a[i]=rec;
   if(localOnly())return lsSave();
@@ -389,7 +391,8 @@ function startSync(){
   });
   FB.api.onSnapshot(FB.api.doc(FB.db,'meta','settings'),snap=>{
     if(snap.exists()){S.settings=normSettings(snap.data());MIG={on:false}
-      if(!FB.migrated&&needsMigrate()){FB.migrated=true;migrateLocal()}}
+      if(!FB.migrated&&needsMigrate()){FB.migrated=true;migrateLocal()}
+      else{setTimeout(()=>{if(AUTH.state==='ready')repairMissing()},4000)}}
     else if(!FB.migrated){FB.migrated=true;migrateLocal()}
     softRender();
   },e=>syncError(e));
@@ -482,6 +485,24 @@ function needsMigrate(){
     if(cloudEmpty)return true;
     return migFlag()!=='done';
   }catch(e){return false}
+}
+async function repairMissing(){
+  const key='quotes-merge2-'+FIREBASE_CONFIG.projectId;
+  try{if(localStorage.getItem(key)==='done')return}catch(e){}
+  const L=LOCAL_SNAP;if(!L||!FB.me)return;
+  let added=0,failed=0;
+  try{
+    for(const col of COLS){
+      const have={};(S[col]||[]).forEach(r=>{have[r.id]=1});
+      for(const r of (L[col]||[])){
+        if(have[r.id])continue;
+        const ok=await pushRecord(col,r);
+        if(ok)added++;else failed++;
+      }
+    }
+    if(!failed){try{localStorage.setItem(key,'done')}catch(e){}}
+    if(added)toast('تم استرجاع '+dig(added)+' سجل كان ناقص');
+  }catch(e){console.error('repair',e)}
 }
 async function migrateLocal(){
   const L=LOCAL_SNAP;if(!L)return;
