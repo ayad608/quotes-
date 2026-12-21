@@ -1136,7 +1136,44 @@ function loadImgBlob(file,useData){
     }
   });
 }
+/* HEIC: كروم مش بيفتحها خالص، فبنفكها بمكتبة libheif (LGPL) المحفوظة مع البرنامج،
+   وبتتحمّل أول مرة بس لما تيجي صورة HEIC. */
+let LIBHEIF=null;
+function loadLibheif(){
+  if(window.libheif)return Promise.resolve(window.libheif);
+  if(LIBHEIF)return LIBHEIF;
+  LIBHEIF=new Promise((res,rej)=>{
+    const el=document.createElement('script');
+    el.src='./vendor/libheif-bundle.js';
+    el.onload=()=>{window.libheif?res(window.libheif):rej(new Error('libheif'))};
+    el.onerror=()=>rej(new Error('libheif'));
+    document.head.appendChild(el);
+  });
+  return LIBHEIF;
+}
+async function decodeHeic(file){
+  const lib=await loadLibheif();
+  const mod=await lib();
+  const buf=await file.arrayBuffer();
+  const imgs=new mod.HeifDecoder().decode(new Uint8Array(buf));
+  if(!imgs||!imgs.length)throw new Error('heic');
+  const im=imgs[0];
+  const w=im.get_width(),h=im.get_height();
+  if(!w||!h)throw new Error('heic');
+  const c=document.createElement('canvas');
+  c.width=w;c.height=h;
+  const ctx=c.getContext('2d');
+  if(!ctx)throw new Error('canvas');
+  const id=ctx.createImageData(w,h);
+  const dd=await new Promise((res,rej)=>{
+    const t=setTimeout(()=>rej(new Error('heic')),30000);
+    try{im.display(id,d=>{clearTimeout(t);d?res(d):rej(new Error('heic'))})}catch(e){clearTimeout(t);rej(e)}
+  });
+  ctx.putImageData(dd,0,0);
+  return {src:c,release:()=>{}};
+}
 async function photoSource(file){
+  try{if(await sniffPhoto(file)==='heic')return await decodeHeic(file)}catch(e){console.error('heic',e)}
   const tries=[];
   if(window.createImageBitmap){
     tries.push(async()=>{
@@ -1270,7 +1307,7 @@ async function addPhotoFiles(files){
   if(err.denied)msgs.push('السيرفر رفض حفظ '+dig(err.denied)+' صورة. اتحفظت على الموبايل بس ومش هتظهر على التليفون التاني. كلّم المسؤول.');
   if(err.cloud)msgs.push('مش قادر يرفع '+dig(err.cloud)+' صورة على السحابة دلوقتي. اتحفظت على الموبايل وهنحاول لوحدنا لحد ما تطلع.');
   if(err.toobig)msgs.push(dig(err.toobig)+' صورة كبيرة أوي على التخزين. صوّرها تاني بجودة أقل.');
-  if(err.heic)msgs.push('الصور بصيغة HEIC ودي صيغة البراوزر مش بيفتحها. من إعدادات الكاميرا غيّر الصيغة لـ JPEG وبعدها هتشتغل على طول.');
+  if(err.heic)msgs.push('صور HEIC مش بتتفتح على الموبايل ده. من إعدادات الكاميرا غيّر الصيغة لـ JPEG وجرّب تاني.');
   if(err.raw)msgs.push('الصورة بصيغة RAW. من إعدادات الكاميرا اختار JPEG وجرّب تاني.');
   if(err.notimg)msgs.push('الملف ده مش صورة. اختار صورة من المعرض.');
   if(err.img)msgs.push(dig(err.img)+' صورة مش بتتفتح. جرّب تصورها تاني أو اختار صورة تانية.');
@@ -1471,7 +1508,7 @@ function itemView(){
   <div class="card"><h2>صور الصنف</h2><div class="strip">
    ${(it.photos||[]).map(p=>`<div class="pcell"><img data-photo="${esc(p)}" alt=""><button data-act="delPhoto" data-id="${esc(p)}" aria-label="حذف الصورة">×</button></div>`).join('')}
    <button class="addphoto" data-act="addPhotos">+ إضافة<br>صور</button></div>
-   <div class="note">${CLOUD?'الصور بتنضغط وبتترفع على السحابة، فبتظهر لكل المستخدمين.':'الصور تنضغط وتتحفظ في المتصفح، وبتشتغل من غير نت.'}${CLOUD?' لو صور الكاميرا بصيغة HEIC، غيّر إعداد الكاميرا لـ JPEG عشان تترفع.':''}</div></div>
+   <div class="note">${CLOUD?'الصور بتنضغط وبتترفع على السحابة، فبتظهر لكل المستخدمين.':'الصور تنضغط وتتحفظ في المتصفح، وبتشتغل من غير نت.'}${CLOUD?' صور الكاميرا بصيغة HEIC بتتحول لـ JPEG لوحدها.':''}</div></div>
   <div class="card"><h2>بيانات أساسية</h2>
    <div class="f"><label for="iname">اسم الصنف</label><input id="iname" data-it="name" value="${esc(it.name)}" placeholder="مثال: شيلر كاريير ٣٠ طن"></div>
    <div class="grid2"><div class="f"><label for="icode">الكود</label><input id="icode" class="num" data-it="code" value="${esc(it.code)}"></div>
