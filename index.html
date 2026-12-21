@@ -415,21 +415,28 @@ function addMove(m){
   const rec={id:uid(),date:today(),type:'in',qty:0,note:'',ts:Date.now(),...m};
   return put('moves',rec);
 }
+let FORCE_MIG=false;
+function localCounts(){const L=LOCAL_SNAP||{};const c=k=>(L[k]||[]).length;return {q:c('quotes'),c:c('customers'),l:c('ledger'),i:c('items'),m:c('moves')}}
+function migFlag(){try{return localStorage.getItem('quotes-migrated-'+FIREBASE_CONFIG.projectId)||''}catch(e){return ''}}
 function needsMigrate(){
   try{
-    const L=LOCAL_SNAP;if(!L)return false;
-    if(!FB.me||FB.me.role!=='owner')return false;
-    if(localStorage.getItem('quotes-migrated-'+FIREBASE_CONFIG.projectId)==='done')return false;
-    return !!(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length);
+    const L=LOCAL_SNAP;if(!L||!FB.me)return false;
+    const c=localCounts();
+    if(!(c.q||c.c||c.i||c.m||c.l))return false;
+    if(FORCE_MIG)return true;
+    const cloudEmpty=!S.quotes.length&&!S.customers.length&&!S.items.length&&!S.moves.length&&!S.ledger.length;
+    if(cloudEmpty)return true;
+    return migFlag()!=='done';
   }catch(e){return false}
 }
 async function migrateLocal(){
   const L=LOCAL_SNAP;if(!L)return;
   const key='quotes-migrated-'+FIREBASE_CONFIG.projectId;
   const has=L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length;
-  if(!has){try{localStorage.setItem(key,'empty')}catch(e){}MIG={on:false};return}
-  if(!FB.me||FB.me.role!=='owner'){MIG={on:false};toast('البيانات على السحابة فاضية. أول رفع بيتعمل من حساب المالك.');return}
-  if(localStorage.getItem(key)==='done'){MIG={on:false};return}
+  if(!has){MIG={on:false};if(FORCE_MIG)toast('مفيش بيانات محفوظة على الموبايل');FORCE_MIG=false;return}
+  if(!FB.me){MIG={on:false};return}
+  if(migFlag()==='done'&&!FORCE_MIG){MIG={on:false};return}
+  FORCE_MIG=false;
   const total=COLS.reduce((a,c)=>a+((L[c]||[]).length),0)+1;
   MIG={on:true,done:0,total:total,failed:0,err:''};
   softRender();
@@ -896,6 +903,9 @@ function settingsView(){
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
    <div class="spec"><span>الصلاحية</span><b>${isOwner()?'مالك':'مستخدم'}</b></div>
    <div class="spec"><span>الاتصال</span><b>${FB.offline?'غير متصل':'متصل'}</b></div>
+   <div class="spec"><span>بيانات محفوظة على الموبايل</span><b>${dig(localCounts().q)} عرض · ${dig(localCounts().c)} عميل</b></div>
+   <div class="spec"><span>حالة رفع بيانات الموبايل</span><b>${esc(migFlag()==='done'?'تم الرفع':(migFlag()==='empty'?'مفيش بيانات':'لم يتم'))}</b></div>
+   ${(localCounts().q||localCounts().c||localCounts().i||localCounts().m)?`<button class="btn soft" data-act="migNow">ارفع بيانات الموبايل على السحابة</button>`:''}
    <div class="note">${FB.offline?'التغييرات بتتسجل على الموبايل وبتترفع لما النت يرجع.':'البيانات مشتركة بين كل المستخدمين.'}</div>
    <button class="btn" data-act="doLogout">تسجيل الخروج</button></div>`:''}
   <div class="card"><h2>بيانات الشركة في العروض</h2>
@@ -1338,6 +1348,7 @@ async function restoreFromFile(file){
 const acts={
   doLogin(){doLogin()},
   migRetry(){migrateLocal()},
+  migNow(){FORCE_MIG=true;migrateLocal()},
   doLogout(){doLogout()},
   doReset(){doReset()},
   doReload(){location.reload()},
