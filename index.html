@@ -433,6 +433,31 @@ function addMove(m){
 }
 let FORCE_MIG=false;
 function localCounts(){const L=LOCAL_SNAP||{};const c=k=>(L[k]||[]).length;return {q:c('quotes'),c:c('customers'),l:c('ledger'),i:c('items'),m:c('moves')}}
+function scanKeys(){
+  const out=[];
+  try{
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i),v=localStorage.getItem(k)||'';
+      let shape='',q=0,c=0;
+      try{const o=JSON.parse(v);
+        if(o&&typeof o==='object'){
+          shape=Object.keys(o).slice(0,6).join(', ');
+          q=(o.quotes&&o.quotes.length)||0;c=(o.customers&&o.customers.length)||0;
+          if(q||c)shape+=' ('+q+' عرض / '+c+' عميل)';
+        }
+      }catch(e){shape='نص عادي'}
+      out.push({k:k,len:v.length,shape:shape,q:q,c:c});
+    }
+  }catch(e){}
+  return out;
+}
+function recoverKey(k){
+  try{
+    const o=JSON.parse(localStorage.getItem(k)||'null');
+    if(!o)return false;
+    LOCAL_SNAP=normalize(o);FORCE_MIG=true;migrateLocal();return true;
+  }catch(e){toast('تعذر قراءة المفتاح');return false}
+}
 function migFlag(){try{return localStorage.getItem('quotes-migrated-'+FIREBASE_CONFIG.projectId)||''}catch(e){return ''}}
 function needsMigrate(){
   try{
@@ -925,6 +950,8 @@ function settingsView(){
    <div class="spec"><span>بيانات محفوظة على الموبايل</span><b>${dig(localCounts().q)} عرض · ${dig(localCounts().c)} عميل</b></div>
    <div class="spec"><span>حالة رفع بيانات الموبايل</span><b>${esc(migFlag()==='done'?'تم الرفع':(migFlag()==='empty'?'مفيش بيانات':'لم يتم'))}</b></div>
    ${(localCounts().q||localCounts().c||localCounts().i||localCounts().m)?`<button class="btn soft" data-act="migNow">ارفع بيانات الموبايل على السحابة</button>`:''}
+   ${(!localCounts().q&&!localCounts().c)?`<div class="warnbox">مفيش عروض ولا عملاء محفوظين على المتصفح ده. تحت قائمة بكل المفاتيح الموجودة، ولو فيه مفتاح فيه بيانات هيظهر جنبه العدد.</div>
+   ${scanKeys().map(x=>`<div class="spec"><span style="direction:ltr;font-size:11px">${esc(x.k)} · ${dig(x.len)}</span><b style="font-size:11px">${esc(x.shape)}</b>${(x.q||x.c)?`<button class="btn sm" data-act="recKey" data-id="${esc(x.k)}">استرجاع</button>`:''}</div>`).join('')}`:''}
    <div class="note">${FB.offline?'التغييرات بتتسجل على الموبايل وبتترفع لما النت يرجع.':'البيانات مشتركة بين كل المستخدمين.'}</div>
    <button class="btn" data-act="doLogout">تسجيل الخروج</button></div>`:''}
   <div class="card"><h2>بيانات الشركة في العروض</h2>
@@ -1368,6 +1395,7 @@ const acts={
   doLogin(){doLogin()},
   migRetry(){migrateLocal()},
   migNow(){FORCE_MIG=true;migrateLocal()},
+  recKey(d){recoverKey(d.id)},
   doLogout(){doLogout()},
   doReset(){doReset()},
   doReload(){location.reload()},
