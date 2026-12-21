@@ -2,6 +2,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // =====================================================================
+    // عروض الأسعار — من غير أي تغيير عن النسخة الشغالة
+    // =====================================================================
     function signedIn() { return request.auth != null; }
     function myDoc() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
@@ -68,6 +71,145 @@ service cloud.firestore {
         && request.resource.data.data is string
         && request.resource.data.data.size() <= 700000;
       allow delete: if member();
+    }
+
+    // =====================================================================
+    // حضور وانصراف — إضافة جديدة، مالهاش علاقة ببيانات عروض الأسعار
+    // =====================================================================
+    // الموظفين هنا في مجموعة staff، مش في users. أي حد مش في staff
+    // ومش active ميقدرش يقرأ ولا يكتب أي حاجة في البرنامجين.
+    function staffExists() {
+      return signedIn() && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+    function staffData() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
+    }
+    function activeStaff() {
+      return staffExists() && staffData().active == true;
+    }
+    function isAdmin() {
+      return activeStaff() && staffData().role == 'admin';
+    }
+    function isPayroll() {
+      return activeStaff() && (staffData().role == 'payroll' || staffData().role == 'admin');
+    }
+
+    // طلبات التسجيل: الموظف بيسجل بكود الشركة، والطلب مبيبقاش حساب
+    // غير لما المسؤول يوافق.
+    match /staff_requests/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.invite == 'NRC-2026-ATD-47Q2'
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+
+    // الحسابات المعتمدة. الدور: employee / payroll / admin
+    match /staff/{uid} {
+      allow read: if isAdmin() || isPayroll() || (signedIn() && request.auth.uid == uid);
+      // المسؤول بيضيف موظف معتمد
+      allow create: if (isAdmin()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 2
+          && request.resource.data.role in ['employee', 'payroll', 'admin']
+          && request.resource.data.active == true)
+        // أول حساب في البرنامج: بكود المالك الموجود في setup/owner، وهو
+        // مستند مبيتكتبش غير من لوحة فايربيز، والتطبيق بيمسح الكود بعد
+        // أول استخدام فمينفعش يتعمل بيه مسؤول تاني.
+        || (signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.role == 'admin'
+          && request.resource.data.active == true
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 2
+          && request.resource.data.ownerCode is string
+          && request.resource.data.ownerCode.size() >= 8
+          && request.resource.data.ownerCode == get(/databases/$(database)/documents/setup/owner).data.code);
+      allow update: if isAdmin()
+        // الموظف بيربط حسابه بأول جهاز بيشتغل عليه، مرة واحدة بس
+        || (signedIn()
+          && request.auth.uid == uid
+          && resource.data.active == true
+          && resource.data.get('deviceId', null) == null
+          && request.resource.data.deviceId is string
+          && request.resource.data.deviceId.size() > 0
+          && request.resource.data.deviceId.size() <= 64
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId']));
+      allow delete: if false;
+    }
+
+    // مستند إعداد لمرة واحدة: كود المالك. بيتعمل بإيدك من لوحة فايربيز،
+    // ومحدش يقدر يقراه من التطبيق، والتطبيق بيمسح الكود بعد أول حساب مسؤول.
+    match /setup/owner {
+      allow read, write: if isAdmin();
+    }
+
+    // الحضور: مستند واحد لكل موظف في اليوم، ومعرّفه uid_YYYY-MM-DD
+    match /attendance/{id} {
+      allow read: if isAdmin() || isPayroll()
+        || (activeStaff() && resource.data.uid == request.auth.uid);
+      // تسجيل حضور: من صاحب الحساب نفسه، بجهازه هو، وبوقت السيرفر
+      allow create: if (activeStaff()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.name == staffData().name
+          && request.resource.data.deviceId == staffData().get('deviceId', null)
+          && request.resource.data.inAt == request.time
+          && request.resource.data.outAt == null
+          && request.resource.data.day is string
+          && request.resource.data.day.size() == 10
+          && !('editedBy' in request.resource.data))
+        // أو المسؤول بيكتب سجل ناقص، بشرط سبب مكتوب
+        || (isAdmin()
+          && request.resource.data.editedBy == request.auth.uid
+          && request.resource.data.editNote is string
+          && request.resource.data.editNote.size() >= 3
+          && request.resource.data.day is string
+          && request.resource.data.day.size() == 10
+          && request.resource.data.uid is string);
+      // تسجيل انصراف: مرة واحدة بس، بوقت السيرفر
+      allow update: if (isAdmin()
+          && request.resource.data.editedBy == request.auth.uid
+          && request.resource.data.editNote is string
+          && request.resource.data.editNote.size() >= 3)
+        || (activeStaff()
+          && resource.data.uid == request.auth.uid
+          && resource.data.outAt == null
+          && request.resource.data.outAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['outAt', 'outDeviceId']));
+      allow delete: if false;
+    }
+
+    // المرتبات: مسؤول المرتبات بس هو اللي بيكتب، والموظف بيشوف بتاعه بس
+    match /payroll/{uid} {
+      allow read: if isPayroll() || (activeStaff() && request.auth.uid == uid);
+      allow write: if isPayroll();
+      match /months/{ym} {
+        allow read: if isPayroll() || (activeStaff() && request.auth.uid == uid);
+        allow write: if isPayroll();
+      }
+    }
+    match /advances/{id} {
+      allow read: if isPayroll() || (activeStaff() && resource.data.uid == request.auth.uid);
+      allow create, update: if isPayroll();
+      allow delete: if isAdmin();
+    }
+
+    // الشات النصي بين الموظفين
+    match /chat/{id} {
+      allow read: if activeStaff();
+      allow create: if activeStaff()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name == staffData().name
+        && request.resource.data.at == request.time
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 2000;
+      allow update, delete: if false;
     }
 
     match /{document=**} {

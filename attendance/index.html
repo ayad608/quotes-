@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>حضور وانصراف</title>
+<meta name="theme-color" content="#0a6c8b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="../icon-192.png">
+<link rel="apple-touch-icon" href="../icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
+<style>
+:root{
+  --bg:#eef3f6; --surface:#fff; --surface2:#e6edf1; --ink:#12242f; --muted:#5a707d; --line:#d3dde3;
+  --accent:#0a6c8b; --accent-ink:#fff; --accent-soft:#d8ecf3;
+  --good:#17803d; --good-soft:#dcf1e3; --warn:#a85a0a; --warn-soft:#fbe9d2; --bad:#b42323; --bad-soft:#f9dcdc;
+  --font:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#0d1a21; --surface:#15262f; --surface2:#1c3340; --ink:#e4eef3; --muted:#92a9b6; --line:#2a4352;
+  --accent:#4cc0e2; --accent-ink:#06222d; --accent-soft:#17414f;
+  --good:#5fd08a; --good-soft:#163a25; --warn:#f0a85a; --warn-soft:#432a10; --bad:#f08a8a; --bad-soft:#4a1d1d; color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.55;
+  padding-inline:16px;padding-block:0 84px;-webkit-text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+.wrap{max-width:560px;margin:0 auto}
+.bar{position:sticky;top:0;z-index:20;background:var(--surface);margin-inline:-16px;padding:10px 16px;
+  border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.bar h1{font-size:17px;font-weight:700;margin:0;flex:1}
+.bar .sub{font-size:12px;color:var(--muted);font-weight:500}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+.card h2{font-size:15px;margin:0 0 10px}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:600;
+  background:var(--accent);color:var(--accent-ink);cursor:pointer}
+.btn:disabled{opacity:.55}
+.btn.good{background:var(--good);color:#fff}
+.btn.warn{background:var(--warn);color:#fff}
+.btn.ghost{background:var(--surface2);color:var(--ink)}
+.btn.sm{padding:9px;font-size:14px;border-radius:10px}
+.btn.danger{background:var(--bad-soft);color:var(--bad)}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px;font-weight:500}
+input,select,textarea{width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:15px}
+textarea{min-height:64px;resize:vertical}
+.muted{color:var(--muted);font-size:13px}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--accent-soft);color:var(--accent)}
+.pill.good{background:var(--good-soft);color:var(--good)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.big{font-size:30px;font-weight:700;letter-spacing:-.5px}
+.item{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item .g{flex:1;min-width:0}
+.item .n{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .t{font-size:12px;color:var(--muted)}
+.nav{position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:1px solid var(--line);
+  display:flex;padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px));z-index:30}
+.nav button{flex:1;background:0;border:0;padding:6px 2px;font-size:11px;color:var(--muted);font-weight:600;cursor:pointer}
+.nav button.on{color:var(--accent)}
+.nav button i{display:block;font-size:18px;font-style:normal;line-height:1.2}
+.err{background:var(--bad-soft);color:var(--bad);border-radius:10px;padding:10px;font-size:13px;margin:10px 0}
+.ok{background:var(--good-soft);color:var(--good);border-radius:10px;padding:10px;font-size:13px;margin:10px 0}
+.center{text-align:center}
+.hide{display:none}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:flex-end}
+.sheet>div{background:var(--surface);width:100%;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px}
+#toast{position:fixed;bottom:96px;left:50%;transform:translateX(-50%);background:#12242f;color:#fff;
+  padding:10px 16px;border-radius:99px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:60;max-width:90vw}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<div id="toast"></div>
+<script type="module">
+/* ================= إعدادات ================= */
+const CFG={apiKey:"AIzaSyAYHmXRlsIWDQcXl0guPznWPHzWSyTHeG0",authDomain:"quotes-nr.firebaseapp.com",projectId:"quotes-nr",storageBucket:"quotes-nr.firebasestorage.app",messagingSenderId:"300977193201",appId:"1:300977193201:web:f819e27e474548151b2950"};
+const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
+const TZ='Africa/Cairo';
+const ROLE_AR={admin:'مسؤول',payroll:'مسؤول المرتبات',employee:'موظف',pending:'مستني الموافقة'};
+
+let A=null,DB=null,api=null;
+let me=null, myReq=null, todayRow=null, hist=[], team=[], pending=[], dayRows=[], daySel=null;
+let view={name:'boot',err:'',tab:'home',busy:false,edit:null};
+
+/* ================= أدوات ================= */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const online=()=>navigator.onLine!==false;
+function toast(m){const el=$('#toast');el.textContent=m;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3200)}
+function deviceId(){
+  let d=null;try{d=localStorage.getItem('nrc-device')}catch(e){}
+  if(!d){d=(crypto.randomUUID?crypto.randomUUID():'dev-'+Math.random().toString(36).slice(2)+Date.now().toString(36));try{localStorage.setItem('nrc-device',d)}catch(e){}}
+  return d;
+}
+function cairoDay(d=new Date()){
+  const p=new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+  return p;
+}
+function hm(d){
+  return new Intl.DateTimeFormat('en-GB',{timeZone:TZ,hour:'2-digit',minute:'2-digit',hour12:false}).format(d);
+}
+function fmtTime(ts){
+  if(!ts)return '';
+  const d=ts.toDate?ts.toDate():new Date(ts);
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn',{timeZone:TZ,hour:'2-digit',minute:'2-digit',hour12:true}).format(d);
+}
+function dayLabel(day){
+  if(!day)return '';
+  const [y,m,d]=day.split('-').map(Number);
+  const dt=new Date(Date.UTC(y,m-1,d,12));
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long'}).format(dt);
+}
+function cairoToDate(day,hhmm){
+  if(!hhmm)return null;
+  const [hh,mm]=hhmm.split(':').map(Number);
+  if(isNaN(hh)||isNaN(mm))return null;
+  const base=Date.UTC(+day.slice(0,4),+day.slice(5,7)-1,+day.slice(8,10),hh,mm);
+  for(const off of [2,3,1,0]){
+    const t=base-off*3600e3,d=new Date(t);
+    if(cairoDay(d)===day&&hm(d)===pad(hh)+':'+pad(mm))return d;
+  }
+  return new Date(base-2*3600e3);
+}
+function errMsg(e){
+  const c=(e&&e.code)||'';
+  if(c.includes('permission-denied'))return 'مش مسموح بالعملية دي. لو ده حصل وانت بتسجل حضور، اطلب من المسؤول يفتح حسابك أو يصفّر الجهاز.';
+  if(c.includes('unavailable')||c.includes('network'))return 'مفيش اتصال بالنت دلوقتي. جرّب تاني.';
+  if(c.includes('auth/invalid-credential')||c.includes('auth/wrong-password')||c.includes('auth/user-not-found'))return 'البريد أو كلمة المرور غلط.';
+  if(c.includes('auth/email-already-in-use'))return 'البريد ده متسجل قبل كده. جرّب تدخل بيه.';
+  if(c.includes('auth/weak-password'))return 'كلمة المرور لازم ٦ حروف على الأقل.';
+  if(c.includes('auth/invalid-email'))return 'البريد الإلكتروني مش صحيح.';
+  if(c.includes('auth/too-many-requests'))return 'محاولات كتير. استنى شوية وجرّب تاني.';
+  return 'حصل خطأ: '+((e&&e.message)||e);
+}
+
+/* ================= فايربيز ================= */
+async function initFB(){
+  const [appM,auM,fsM]=await Promise.all([
+    import(SDK+'firebase-app.js'),import(SDK+'firebase-auth.js'),import(SDK+'firebase-firestore.js')]);
+  const app=appM.initializeApp(CFG);
+  A=auM.getAuth(app);
+  let db;
+  try{db=fsM.initializeFirestore(app,{localCache:fsM.persistentLocalCache({tabManager:fsM.persistentMultipleTabManager()})})}
+  catch(e){db=fsM.getFirestore(app)}
+  DB=db;
+  try{
+    const q=new URLSearchParams(location.search);
+    if(q.get('emu')==='1'){
+      auM.connectAuthEmulator(A,'http://127.0.0.1:'+(q.get('eap')||'9099'),{disableWarnings:true});
+      fsM.connectFirestoreEmulator(db,'127.0.0.1',+(q.get('efp')||'8080'));
+    }
+  }catch(e){}
+  api={
+    doc:fsM.doc,getDoc:fsM.getDoc,setDoc:fsM.setDoc,updateDoc:fsM.updateDoc,deleteDoc:fsM.deleteDoc,
+    collection:fsM.collection,query:fsM.query,where:fsM.where,limit:fsM.limit,getDocs:fsM.getDocs,
+    serverTimestamp:fsM.serverTimestamp,deleteField:fsM.deleteField,
+    signIn:auM.signInWithEmailAndPassword,signOut:auM.signOut,createUser:auM.createUserWithEmailAndPassword,
+    resetMail:auM.sendPasswordResetEmail,onAuth:auM.onAuthStateChanged
+  };
+}
+
+/* ================= تحميل الحساب ================= */
+async function boot(){
+  try{await initFB()}catch(e){view={name:'fatal',err:'تعذر تحميل البرنامج. اتأكد من النت وجرّب تاني.'};render();return}
+  api.onAuth(A,async u=>{
+    if(!u){me=null;myReq=null;view={name:'login',err:'',tab:'home',busy:false};render();return}
+    await loadAccount(u.uid);
+  });
+}
+async function loadAccount(uid){
+  view.busy=true;
+  try{
+    let s=null,r=null,denied=false;
+    try{s=await api.getDoc(api.doc(DB,'staff',uid))}catch(e){s=null;if(String((e&&e.code)||'').includes('permission-denied'))denied=true}
+    if(denied){view={name:'notready',err:'',tab:'home',busy:false};render();return}
+    if(s&&s.exists()){
+      const d=s.data()||{};
+      me={uid,...d};
+      if(d.active!==true){view={name:'stopped',err:'',tab:'home',busy:false};render();return}
+      myReq=null;
+      view={name:'app',err:'',tab:'home',busy:false};
+      if(d.role==='admin'){try{await api.setDoc(api.doc(DB,'setup','owner'),{code:api.deleteField()},{merge:true})}catch(e){}}
+      await refreshHome();
+      render();return;
+    }
+    me=null;
+    try{r=await api.getDoc(api.doc(DB,'staff_requests',uid))}catch(e){r=null;if(String((e&&e.code)||'').includes('permission-denied'))denied=true}
+    if(denied){view={name:'notready',err:'',tab:'home',busy:false};render();return}
+    myReq=(r&&r.exists())?{uid,...(r.data()||{})}:null;
+    view={name:myReq?'pending':'signup',err:'',tab:'home',busy:false};
+    render();
+  }catch(e){
+    view={name:'fatal',err:errMsg(e),tab:'home',busy:false};render();
+  }
+}
+async function refreshHome(){
+  if(!me)return;
+  const day=cairoDay();
+  try{
+    const d=await api.getDoc(api.doc(DB,'attendance',me.uid+'_'+day));
+    todayRow=d.exists()?{id:d.id,...d.data()}:null;
+  }catch(e){todayRow=null}
+  await loadHistory();
+}
+async function loadHistory(){
+  if(!me)return;
+  try{
+    const q=api.query(api.collection(DB,'attendance'),api.where('uid','==',me.uid),api.limit(90));
+    const s=await api.getDocs(q);
+    hist=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.day||'').localeCompare(a.day||''));
+  }catch(e){hist=[]}
+}
+async function loadTeam(){
+  team=[];pending=[];
+  try{
+    const s=await api.getDocs(api.collection(DB,'staff'));
+    team=s.docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
+  }catch(e){}
+  try{
+    const s=await api.getDocs(api.collection(DB,'staff_requests'));
+    pending=s.docs.map(d=>({uid:d.id,...d.data()}));
+  }catch(e){}
+}
+async function loadDay(day){
+  daySel=day;
+  try{
+    const s=await api.getDocs(api.query(api.collection(DB,'attendance'),api.where('day','==',day)));
+    dayRows=s.docs.map(d=>({id:d.id,...d.data()}));
+  }catch(e){dayRows=[]}
+}
+
+/* ================= عمليات ================= */
+async function doLogin(email,pw){
+  if(view.busy)return;
+  view.busy=true;render();
+  try{await api.signIn(A,email,pw)}
+  catch(e){view.busy=false;view.err=errMsg(e);render();return}
+  view.busy=false;
+}
+async function doSignup(name,email,pw,code){
+  if(view.busy)return;
+  view.busy=true;view.err='';render();
+  const uid=()=>A.currentUser&&A.currentUser.uid;
+  try{
+    let created=false;
+    if(!A.currentUser){await api.createUser(A,email,pw);created=true}
+    const u=uid();
+    let done=false;
+    try{
+      await api.setDoc(api.doc(DB,'staff_requests',u),{name,invite:code,createdAt:api.serverTimestamp()});
+      done=true;
+    }catch(e1){
+      // ممكن يكون كود المالك: أول حساب في البرنامج بيبقى مسؤول
+      try{
+        await api.setDoc(api.doc(DB,'staff',u),{name,ownerCode:code,role:'admin',active:true,createdAt:api.serverTimestamp()});
+        try{await api.updateDoc(api.doc(DB,'staff',u),{ownerCode:api.deleteField()})}catch(e2){}
+        try{await api.setDoc(api.doc(DB,'setup','owner'),{code:api.deleteField(),usedBy:u,usedAt:api.serverTimestamp()},{merge:true})}catch(e2){}
+        done=true;
+      }catch(e2){
+        if(created&&A.currentUser){try{await api.signOut(A)}catch(e3){}}
+        view.busy=false;
+        view.err='مقدرناش نسجلك. يا إما الكود مش صح، يا إما البرنامج لسه مش متفعّل على السيرفر. راجع المسؤول.';
+        render();return;
+      }
+    }
+    view.busy=false;
+    if(done)await loadAccount(uid());
+  }catch(e){
+    view.busy=false;view.err=errMsg(e);render();
+  }
+}
+async function doLogout(){try{await api.signOut(A)}catch(e){}}
+async function checkIn(){
+  if(!me)return;
+  if(!online()){toast('محتاج نت عشان تسجل. الوقت بيتحسب من السيرفر مش من الموبايل.');return}
+  if(view.busy)return;
+  view.busy=true;render();
+  try{
+    if(!me.deviceId){
+      await api.updateDoc(api.doc(DB,'staff',me.uid),{deviceId:deviceId()});
+      me.deviceId=deviceId();
+    }else if(me.deviceId!==deviceId()){
+      throw Object.assign(new Error('device'),{code:'permission-denied'});
+    }
+    const day=cairoDay();
+    await api.setDoc(api.doc(DB,'attendance',me.uid+'_'+day),{
+      uid:me.uid,name:me.name||'',day,deviceId:deviceId(),inAt:api.serverTimestamp(),outAt:null
+    });
+    view.busy=false;
+    await refreshHome();
+    toast('تم تسجيل الحضور '+fmtTime(todayRow&&todayRow.inAt));
+    render();
+  }catch(e){
+    view.busy=false;
+    view.err=(me&&me.deviceId&&me.deviceId!==deviceId())
+      ? 'الحساب ده مربوط بجهاز تاني. لو غيّرت موبايلك، اطلب من المسؤول يصفّر الجهاز.'
+      : errMsg(e);
+    render();
+  }
+}
+async function checkOut(){
+  if(!me||!todayRow)return;
+  if(!online()){toast('محتاج نت عشان تسجل.');return}
+  if(view.busy)return;
+  view.busy=true;render();
+  try{
+    await api.updateDoc(api.doc(DB,'attendance',todayRow.id),{outAt:api.serverTimestamp(),outDeviceId:deviceId()});
+    view.busy=false;
+    await refreshHome();
+    toast('تم تسجيل الانصراف '+fmtTime(todayRow&&todayRow.outAt));
+    render();
+  }catch(e){view.busy=false;view.err=errMsg(e);render()}
+}
+async function approve(uid,name,role){
+  try{
+    const r=pending.find(p=>p.uid===uid)||{};
+    await api.setDoc(api.doc(DB,'staff',uid),{name:r.name||name,email:r.email||'',role:role||'employee',active:true,createdAt:api.serverTimestamp()});
+    try{await api.deleteDoc(api.doc(DB,'staff_requests',uid))}catch(e){}
+    toast('تمت الموافقة');
+    await loadTeam();render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function setRole(uid,role){
+  try{await api.updateDoc(api.doc(DB,'staff',uid),{role});toast('اتغير الدور');await loadTeam();render()}
+  catch(e){view.err=errMsg(e);render()}
+}
+async function resetDevice(uid){
+  try{await api.updateDoc(api.doc(DB,'staff',uid),{deviceId:null});toast('الجهاز اتفصل. يقدر يدخل من موبايل جديد.');await loadTeam();render()}
+  catch(e){view.err=errMsg(e);render()}
+}
+async function setActive(uid,active){
+  try{await api.updateDoc(api.doc(DB,'staff',uid),{active});toast(active?'اتفتح':'اتقفل');await loadTeam();render()}
+  catch(e){view.err=errMsg(e);render()}
+}
+async function saveEdit(){
+  const e=view.edit;if(!e)return;
+  if(!e.note||e.note.trim().length<3){toast('اكتب سبب التعديل');return}
+  try{
+    const id=e.uid+'_'+e.day;
+    const inAt=cairoToDate(e.day,e.in);
+    const outAt=cairoToDate(e.day,e.out);
+    await api.setDoc(api.doc(DB,'attendance',id),{
+      uid:e.uid,name:e.name||'',day:e.day,
+      inAt:inAt||null,outAt:outAt||null,
+      editedBy:me.uid,editNote:e.note.trim(),editedAt:api.serverTimestamp()
+    },{merge:true});
+    toast('اتحفظ التعديل');
+    view.edit=null;
+    await loadDay(daySel);
+    render();
+  }catch(err){view.err=errMsg(err);view.edit=null;render()}
+}
+
+/* ================= واجهة ================= */
+function navItems(){
+  const admin=me&&me.role==='admin';
+  const items=[['home','الحضور','◉'],['history','سجلي','☰']];
+  if(admin)items.push(['day','اليوم','▦'],['team','الفريق','☷']);
+  items.push(['account','حسابي','☺']);
+  return items;
+}
+function shell(title,sub,body){
+  const items=navItems();
+  return `<div class="bar"><h1>${esc(title)}</h1><span class="sub">${esc(sub||'')}</span></div>
+  ${view.err?`<div class="err">${esc(view.err)}</div>`:''}
+  ${body}
+  <div class="nav">${items.map(([k,l,i])=>`<button data-tab="${k}" class="${view.tab===k?'on':''}"><i>${i}</i>${l}</button>`).join('')}</div>`;
+}
+function homeBody(){
+  const day=cairoDay();
+  const inT=todayRow&&todayRow.inAt?fmtTime(todayRow.inAt):'';
+  const outT=todayRow&&todayRow.outAt?fmtTime(todayRow.outAt):'';
+  let state='none';
+  if(todayRow&&todayRow.inAt&&!todayRow.outAt)state='in';
+  if(todayRow&&todayRow.inAt&&todayRow.outAt)state='done';
+  const status=state==='none'?'مسجلتش حضور النهاردة':state==='in'?`حاضر من ${inT}`:`خلصت يومك — ${inT} إلى ${outT}`;
+  const pill=state==='none'?'warn':state==='in'?'':'good';
+  let btn='';
+  if(state==='none')btn=`<button class="btn good" id="cin" ${view.busy?'disabled':''}>تسجيل حضور</button>`;
+  if(state==='in')btn=`<button class="btn warn" id="cout" ${view.busy?'disabled':''}>تسجيل انصراف</button>`;
+  if(state==='done')btn=`<button class="btn ghost" disabled>تم تسجيل اليوم</button>`;
+  return `<div class="card center">
+    <div class="muted">${esc(dayLabel(day))}</div>
+    <div class="big" style="margin:6px 0">${state==='none'?'—':(state==='in'?inT:outT)}</div>
+    <span class="pill ${pill}">${esc(status)}</span>
+    <div style="margin-top:14px">${btn}</div>
+    ${state==='done'?`<div class="muted" style="margin-top:8px">حضور ${inT} · انصراف ${outT}</div>`:''}
+  </div>
+  <div class="card">
+    <h2>آخر أيامك</h2>
+    ${hist.slice(0,6).map(r=>`<div class="item"><div class="g"><div class="n">${esc(dayLabel(r.day))}</div>
+      <div class="t">${r.inAt?'حضور '+fmtTime(r.inAt):'—'} · ${r.outAt?'انصراف '+fmtTime(r.outAt):'مفيش انصراف'}${r.editedBy?' · <span class="pill warn">معدّل</span>':''}</div></div></div>`).join('')||'<div class="muted">مفيش سجل لسه.</div>'}
+  </div>`;
+}
+function historyBody(){
+  return `<div class="card"><h2>سجلي (${hist.length})</h2>
+  ${hist.map(r=>`<div class="item"><div class="g"><div class="n">${esc(dayLabel(r.day))}</div>
+    <div class="t">${r.inAt?'حضور '+fmtTime(r.inAt):'مفيش حضور'} · ${r.outAt?'انصراف '+fmtTime(r.outAt):'مفيش انصراف'}
+    ${r.editNote?`<br><span class="muted">تعديل: ${esc(r.editNote)}</span>`:''}</div></div>
+    ${r.editedBy?'<span class="pill warn">معدّل</span>':''}</div>`).join('')||'<div class="muted">مفيش سجل لسه.</div>'}</div>`;
+}
+function dayBody(){
+  const day=daySel||cairoDay();
+  const byUid={};dayRows.forEach(r=>byUid[r.uid]=r);
+  const list=team.filter(t=>t.active!==false);
+  return `<div class="card">
+    <div class="row" style="margin-bottom:6px">
+      <button class="btn ghost sm" id="prevday">اليوم السابق</button>
+      <button class="btn ghost sm" id="nextday">اليوم التالي</button>
+    </div>
+    <div class="center muted" style="margin:8px 0">${esc(dayLabel(day))}</div>
+    ${list.map(t=>{
+      const r=byUid[t.uid];
+      const inn=r&&r.inAt?fmtTime(r.inAt):'';
+      const out=r&&r.outAt?fmtTime(r.outAt):'';
+      return `<div class="item" data-edit="${esc(t.uid)}"><div class="g">
+        <div class="n">${esc(t.name||'')}</div>
+        <div class="t">${r?(inn?'حضور '+inn:'—')+' · '+(out?'انصراف '+out:'مفيش انصراف'):'<span class="pill bad">لم يسجل</span>'}
+        ${r&&r.editNote?`<br><span class="muted">تعديل: ${esc(r.editNote)}</span>`:''}</div></div>
+        <span class="pill">تعديل</span></div>`}).join('')||'<div class="muted">مفيش موظفين معتمدين لسه.</div>'}
+  </div>`;
+}
+function teamBody(){
+  return `<div class="card"><h2>طلبات مستنية الموافقة (${pending.length})</h2>
+  ${pending.map(p=>`<div class="item"><div class="g"><div class="n">${esc(p.name||'')}</div>
+    <div class="t">${esc(p.email||'')}</div></div>
+    <button class="btn good sm" style="flex:0 0 84px" data-approve="${esc(p.uid)}">موافقة</button></div>`).join('')||'<div class="muted">مفيش طلبات.</div>'}
+  </div>
+  <div class="card"><h2>الفريق (${team.length})</h2>
+  ${team.map(t=>`<div class="item"><div class="g"><div class="n">${esc(t.name||'')} ${t.active===false?'<span class="pill bad">موقوف</span>':''}</div>
+    <div class="t">${esc(ROLE_AR[t.role]||t.role||'')}${t.deviceId?' · مربوط بجهاز':''}</div></div>
+    <select data-role="${esc(t.uid)}" style="flex:0 0 120px;padding:7px">
+      ${['employee','payroll','admin'].map(r=>`<option value="${r}" ${t.role===r?'selected':''}>${ROLE_AR[r]}</option>`).join('')}
+    </select>
+    <button class="btn ghost sm" style="flex:0 0 64px" data-reset="${esc(t.uid)}">جهاز</button>
+    <button class="btn ${t.active===false?'good':'danger'} sm" style="flex:0 0 64px" data-active="${esc(t.uid)}" data-on="${t.active===false?'1':'0'}">${t.active===false?'فتح':'قفل'}</button>
+  </div>`).join('')||'<div class="muted">مفيش فريق لسه.</div>'}
+  </div>`;
+}
+function accountBody(){
+  return `<div class="card center">
+    <div class="big" style="font-size:22px">${esc(me.name||'')}</div>
+    <div class="muted">${esc(ROLE_AR[me.role]||me.role||'')}</div>
+    <div class="muted" style="margin-top:6px">${me.deviceId?'مربوط بجهاز':'لسه مش مربوط بجهاز'}</div>
+  </div>
+  <button class="btn ghost" id="out">تسجيل خروج</button>`;
+}
+function authBody(){
+  if(view.name==='login'){
+    return `<div class="card">
+      <h2>تسجيل الدخول</h2>
+      <label>البريد الإلكتروني</label><input id="em" type="email" autocomplete="username" inputmode="email">
+      <label>كلمة المرور</label><input id="pw" type="password" autocomplete="current-password">
+      <div style="margin-top:14px"><button class="btn" id="login" ${view.busy?'disabled':''}>دخول</button></div>
+      <div style="margin-top:10px"><button class="btn ghost" id="tosignup">أول مرة؟ سجّل بكود الشركة</button></div>
+      <div class="center" style="margin-top:10px"><a href="#" id="forgot" class="muted">نسيت كلمة المرور</a></div>
+    </div>`;
+  }
+  if(view.name==='signup'){
+    return `<div class="card">
+      <h2>تسجيل جديد</h2>
+      <div class="muted">اكتب كود الشركة اللي خدته من المسؤول، وطلبك هيقف لحد ما يوافق.</div>
+      <label>الاسم زي ما تحب يظهر</label><input id="nm" autocomplete="name">
+      ${A&&A.currentUser?'':`<label>البريد الإلكتروني</label><input id="em" type="email" autocomplete="username" inputmode="email">
+      <label>كلمة المرور (٦ حروف على الأقل)</label><input id="pw" type="password" autocomplete="new-password">`}
+      <label>كود الشركة</label><input id="code" autocapitalize="characters">
+      <div style="margin-top:14px"><button class="btn" id="signup" ${view.busy?'disabled':''}>إرسال الطلب</button></div>
+      <div style="margin-top:10px"><button class="btn ghost" id="tologin">عندي حساب — دخول</button></div>
+    </div>`;
+  }
+  if(view.name==='pending'){
+    return `<div class="card center">
+      <div class="big" style="font-size:20px">طلبك وصل</div>
+      <div class="muted" style="margin-top:8px">حسابك (${esc(myReq&&myReq.name||'')}) مستني موافقة المسؤول. أول ما يوافق، افتح البرنامج تاني وهتلاقيه شغال.</div>
+      <div style="margin-top:16px"><button class="btn ghost" id="out">تسجيل خروج</button></div>
+    </div>`;
+  }
+  if(view.name==='notready'){
+    return `<div class="card center">
+      <div class="big" style="font-size:20px">البرنامج لسه مش متفعّل</div>
+      <div class="muted" style="margin-top:10px">السيرفر لسه مش مظبوط. المسؤول عنده خطوة إعداد واحدة فاضلة، وأول ما يخلصها البرنامج هيفتح على طول.</div>
+      <div style="margin-top:16px"><button class="btn ghost" id="out">تسجيل خروج</button></div>
+      <div style="margin-top:10px"><button class="btn ghost" id="retry">جرّب تاني</button></div>
+    </div>`;
+  }
+  if(view.name==='stopped'){
+    return `<div class="card center"><div class="big" style="font-size:20px">حسابك مقفول</div>
+    <div class="muted" style="margin-top:8px">كلّم المسؤول.</div>
+    <div style="margin-top:16px"><button class="btn ghost" id="out">تسجيل خروج</button></div></div>`;
+  }
+  return `<div class="card center"><div class="big" style="font-size:20px">حضور وانصراف</div>
+    <div class="muted">جاري التحميل…</div></div>`;
+}
+function render(){
+  const app=$('#app');
+  if(view.name==='app'){
+    let body='';
+    if(view.tab==='home')body=homeBody();
+    else if(view.tab==='history')body=historyBody();
+    else if(view.tab==='day')body=dayBody();
+    else if(view.tab==='team')body=teamBody();
+    else body=accountBody();
+    app.innerHTML=shell('حضور وانصراف',me?(ROLE_AR[me.role]||''):'',body);
+  }else{
+    app.innerHTML=`<div class="bar"><h1>حضور وانصراف</h1><span class="sub">${me?esc(ROLE_AR[me.role]||''):''}</span></div>
+      ${view.err?`<div class="err">${esc(view.err)}</div>`:''}${authBody()}`;
+  }
+  if(view.edit)app.insertAdjacentHTML('beforeend',editSheet());
+  wire();
+}
+function editSheet(){
+  const e=view.edit;
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">${esc(e.name||'')}</b><span class="muted">${esc(dayLabel(e.day))}</span></div>
+    <label>وقت الحضور</label><input id="ein" type="time" value="${esc(e.in||'')}">
+    <label>وقت الانصراف</label><input id="eout" type="time" value="${esc(e.out||'')}">
+    <label>سبب التعديل (لازم)</label><textarea id="enote">${esc(e.note||'')}</textarea>
+    <div class="row" style="margin-top:12px">
+      <button class="btn good" id="esave">حفظ</button>
+      <button class="btn ghost" id="ecancel">إلغاء</button>
+    </div>
+    <div class="muted center" style="margin-top:10px">التعديل بيتسجل باسمك، ومحدش يقدر يمسحه بعد كده.</div>
+  </div></div>`;
+}
+function wire(){
+  const on=(sel,ev,fn)=>{const el=$(sel);if(el)el.addEventListener(ev,fn)};
+  on('#login','click',()=>doLogin($('#em').value.trim(),$('#pw').value));
+  on('#pw','keydown',e=>{if(e.key==='Enter')doLogin($('#em').value.trim(),$('#pw').value)});
+  on('#tosignup','click',()=>{view.name='signup';view.err='';render()});
+  on('#tologin','click',()=>{view.name='login';view.err='';render()});
+  on('#signup','click',()=>doSignup($('#nm').value.trim(),$('#em')?$('#em').value.trim():'',$('#pw')?$('#pw').value:'',$('#code').value.trim()));
+  on('#forgot','click',async e=>{e.preventDefault();const em=$('#em')?$('#em').value.trim():'';if(!em)return toast('اكتب بريدك الأول');try{await api.resetMail(A,em);toast('بعتنالك لينك تغيير كلمة المرور على بريدك')}catch(err){toast(errMsg(err))}});
+  on('#out','click',()=>doLogout());
+  on('#retry','click',()=>{view.name='boot';view.err='';render();if(A&&A.currentUser)loadAccount(A.currentUser.uid);});
+  on('#cin','click',()=>checkIn());
+  on('#cout','click',()=>checkOut());
+  on('#prevday','click',async()=>{const d=new Date(daySel+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);await loadDay(cairoDay(d));render()});
+  on('#nextday','click',async()=>{const d=new Date(daySel+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);await loadDay(cairoDay(d));render()});
+  on('#esave','click',()=>{view.edit.in=$('#ein').value;view.edit.out=$('#eout').value;view.edit.note=$('#enote').value;saveEdit()});
+  on('#ecancel','click',()=>{view.edit=null;render()});
+  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',async()=>{
+    view.tab=b.dataset.tab;view.err='';
+    if(view.tab==='home')await refreshHome();
+    if(view.tab==='history')await loadHistory();
+    if(view.tab==='team')await loadTeam();
+    if(view.tab==='day'){await loadTeam();await loadDay(daySel||cairoDay())}
+    render();
+  }));
+  document.querySelectorAll('[data-approve]').forEach(b=>b.addEventListener('click',()=>approve(b.dataset.approve,null,'employee')));
+  document.querySelectorAll('[data-role]').forEach(s=>s.addEventListener('change',()=>setRole(s.dataset.role,s.value)));
+  document.querySelectorAll('[data-reset]').forEach(b=>b.addEventListener('click',()=>resetDevice(b.dataset.reset)));
+  document.querySelectorAll('[data-active]').forEach(b=>b.addEventListener('click',()=>setActive(b.dataset.active,b.dataset.on!=='1')));
+  document.querySelectorAll('[data-edit]').forEach(el=>el.addEventListener('click',()=>{
+    const uid=el.dataset.edit;const t=team.find(x=>x.uid===uid)||{};
+    const r=dayRows.find(x=>x.uid===uid)||{};
+    view.edit={uid,name:t.name||r.name||'',day:daySel||cairoDay(),
+      in:r.inAt?hm(r.inAt.toDate()):'',out:r.outAt?hm(r.outAt.toDate()):'',note:''};
+    render();
+  }));
+}
+
+/* ================= بدء ================= */
+boot();
+</script>
+</body></html>
