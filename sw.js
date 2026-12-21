@@ -1,15 +1,13 @@
-const C='quotes-v5';
-const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
-const SDK=['https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js','https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js','https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'];
-self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(async c=>{
-  await c.addAll(CORE).catch(()=>{});
-  await Promise.all(SDK.map(u=>c.add(u).catch(()=>{})));
-}))});
+const C='quotes-v6';
+const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./vendor/firebase-app.js','./vendor/firebase-auth.js','./vendor/firebase-firestore.js'];
+self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(CORE).catch(()=>{})))});
 self.addEventListener('activate',e=>e.waitUntil(
   caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
   const req=e.request;
   if(req.method!=='GET')return;
+  let u;try{u=new URL(req.url)}catch(err){return}
+  if(u.origin!==self.location.origin)return;
   const isDoc=req.mode==='navigate'||(req.headers.get('accept')||'').indexOf('text/html')>=0;
   if(isDoc){
     e.respondWith(fetch(req).then(r=>{const cp=r.clone();caches.open(C).then(c=>c.put('./index.html',cp));return r})

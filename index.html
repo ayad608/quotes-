@@ -212,7 +212,7 @@ function confirmTap(btn,fn){if(btn.dataset.armed){fn();return}btn.dataset.armed=
 const FIREBASE_CONFIG={apiKey:"AIzaSyAYHmXRlsIWDQcXl0guPznWPHzWSyTHeG0",authDomain:"quotes-nr.firebaseapp.com",projectId:"quotes-nr",storageBucket:"quotes-nr.firebasestorage.app",messagingSenderId:"300977193201",appId:"1:300977193201:web:f819e27e474548151b2950"};
 const CLOUD=!!(FIREBASE_CONFIG.apiKey&&FIREBASE_CONFIG.projectId);
 const EMU=(()=>{try{return new URLSearchParams(location.search).get('emu')==='1'}catch(e){return false}})();
-const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
+const SDK='./vendor/';
 const FB={api:null,auth:null,db:null,uid:'',me:null,offline:!navigator.onLine,err:'',synced:false,migrated:false};
 let AUTH={state:CLOUD?'boot':'local',err:'',busy:false};
 let LOCAL_SNAP=null;
@@ -220,8 +220,8 @@ let MIG={on:false,done:0,total:0,failed:0,err:''};
 let BOOT_T1=null,BOOT_T2=null;
 function bootWatch(){
   clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);
-  BOOT_T1=setTimeout(()=>{if(AUTH.state==='boot'){AUTH.slow=1;render()}},8000);
-  BOOT_T2=setTimeout(()=>{if(AUTH.state==='boot'){AUTH.slow=2;render()}},18000);
+  BOOT_T1=setTimeout(()=>{if(AUTH.state==='boot'){AUTH.slow=1;render()}},6000);
+  BOOT_T2=setTimeout(()=>{if(AUTH.state==='boot'){AUTH.slow=2;render()}},12000);
 }
 const LS='quotes-app-v1';
 function lsSave(){
@@ -296,7 +296,7 @@ async function initStore(){
   bootWatch();
   let auth;
   try{
-    auth=await Promise.race([initFirebase(),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),25000))]);
+    auth=await Promise.race([initFirebase(),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),15000))]);
     clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);
   }
   catch(e){console.error(e);clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);AUTH={state:'error',err:(e&&e.message==='timeout')?'التحميل واخد وقت طويل. اتأكد إن النت شغال وجرب تاني.':'تعذر تحميل البرنامج. اتأكد إن النت شغال وجرب تاني.',busy:false};render();return}
