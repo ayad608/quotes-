@@ -361,7 +361,8 @@ function startSync(){
     },e=>syncError(e));
   });
   FB.api.onSnapshot(FB.api.doc(FB.db,'meta','settings'),snap=>{
-    if(snap.exists()){S.settings=normSettings(snap.data());MIG={on:false}}
+    if(snap.exists()){S.settings=normSettings(snap.data());MIG={on:false}
+      if(!FB.migrated&&needsMigrate()){FB.migrated=true;migrateLocal()}}
     else if(!FB.migrated){FB.migrated=true;migrateLocal()}
     softRender();
   },e=>syncError(e));
@@ -402,6 +403,14 @@ async function cloudDel(col,id){
 function addMove(m){
   const rec={id:uid(),date:today(),type:'in',qty:0,note:'',ts:Date.now(),...m};
   return put('moves',rec);
+}
+function needsMigrate(){
+  try{
+    const L=LOCAL_SNAP;if(!L)return false;
+    if(!FB.me||FB.me.role!=='owner')return false;
+    if(localStorage.getItem('quotes-migrated-'+FIREBASE_CONFIG.projectId)==='done')return false;
+    return !!(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length);
+  }catch(e){return false}
 }
 async function migrateLocal(){
   const L=LOCAL_SNAP;if(!L)return;
