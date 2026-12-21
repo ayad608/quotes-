@@ -291,7 +291,7 @@ async function initStore(){
   lsLoad();LOCAL_SNAP=clean(S);
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-  window.addEventListener('online',()=>{FB.offline=false;if(AUTH.state==='ready')render()});
+  window.addEventListener('online',()=>{FB.offline=false;if(AUTH.state==='ready'){render();flushPhotoQueue()}});
   window.addEventListener('offline',()=>{FB.offline=true;if(AUTH.state==='ready')render()});
   if(!CLOUD){AUTH.state='local';render();return}
   AUTH.state='boot';render();
@@ -392,7 +392,7 @@ function startSync(){
   FB.api.onSnapshot(FB.api.doc(FB.db,'meta','settings'),snap=>{
     if(snap.exists()){S.settings=normSettings(snap.data());MIG={on:false}
       if(!FB.migrated&&needsMigrate()){FB.migrated=true;migrateLocal()}
-      else{setTimeout(()=>{if(AUTH.state==='ready'){repairMissing();retryPhotos()}},4000)}}
+      else{setTimeout(()=>{if(AUTH.state==='ready'){repairMissing();retryPhotos();flushPhotoQueue()}},4000)}}
     else if(!FB.migrated){FB.migrated=true;migrateLocal()}
     softRender();
   },e=>syncError(e));
@@ -1148,6 +1148,33 @@ async function compressPhoto(file){
     try{if(src&&src.close)src.close()}catch(e){}
   }
 }
+/* طابور الصور اللي ما اترفعتش: بنحاول تاني لوحدنا، وبنقول للمستخدم لما تنجح */
+const PHQ='quotes-photo-queue';
+function phqLoad(){try{const a=JSON.parse(localStorage.getItem(PHQ)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}}
+function phqSave(a){try{localStorage.setItem(PHQ,JSON.stringify(a.slice(0,200)))}catch(e){}}
+function phqAdd(id){const a=phqLoad();if(a.indexOf(id)<0){a.push(id);phqSave(a)}}
+function phqDel(id){phqSave(phqLoad().filter(x=>x!==id))}
+async function uploadPhoto(id,full,thumb,itemId){
+  let last=null;
+  for(let i=0;i<3;i++){
+    try{await savePhotoCloud(id,full,thumb,itemId);phqDel(id);return null}
+    catch(e){last=e;if(i<2)await new Promise(r=>setTimeout(r,1200*(i+1)))}
+  }
+  phqAdd(id);return last||new Error('cloud');
+}
+async function flushPhotoQueue(){
+  if(localOnly())return 0;
+  const q=phqLoad();if(!q.length)return 0;
+  let done=0;
+  for(const id of q.slice(0,20)){
+    try{
+      const p=await PH.get(id);if(!p||!p.full){phqDel(id);continue}
+      await savePhotoCloud(id,p.full,p.thumb||p.full,'');phqDel(id);done++;
+    }catch(e){break}
+  }
+  if(done)toast('اترفعت '+dig(done)+' صورة كانت معلقة على السحابة',5000);
+  return done;
+}
 async function addPhotoFiles(files){
   if(!IT){toast('افتح الصنف تاني وجرّب تضيف الصورة',6000);return}
   const arr=Array.from(files||[]);if(!arr.length)return;
@@ -1163,13 +1190,11 @@ async function addPhotoFiles(files){
     const id='ph'+uid();
     try{await PH.put(id,comp.full,comp.thumb)}
     catch(e){console.error('photo local',e);err.store++;continue}
-    try{
-      await savePhotoCloud(id,comp.full,comp.thumb,IT.id);
-      IT.photos.push(id);ok++;
-    }catch(e){
-      console.error('photo cloud',e);
-      const code=(e&&e.code)||'';
-      if(code==='permission-denied')err.denied++;else err.cloud++;
+    const ce=await uploadPhoto(id,comp.full,comp.thumb,IT.id);
+    if(!ce){IT.photos.push(id);ok++}
+    else{
+      console.error('photo cloud',ce);
+      if((ce&&ce.code)==='permission-denied')err.denied++;else err.cloud++;
       IT.photos.push(id);kept++;
     }
   }
@@ -1177,7 +1202,7 @@ async function addPhotoFiles(files){
   const msgs=[];
   if(ok)msgs.push('تم إضافة '+dig(ok)+' صورة');
   if(err.denied)msgs.push('السيرفر رفض حفظ '+dig(err.denied)+' صورة. اتحفظت على الموبايل بس ومش هتظهر على التليفون التاني. كلّم المسؤول.');
-  if(err.cloud)msgs.push('مش قادر يرفع '+dig(err.cloud)+' صورة على السحابة. اتحفظت على الموبايل وهنحاول نرفعها تاني.');
+  if(err.cloud)msgs.push('مش قادر يرفع '+dig(err.cloud)+' صورة على السحابة دلوقتي. اتحفظت على الموبايل وهنحاول لوحدنا لحد ما تطلع.');
   if(err.toobig)msgs.push(dig(err.toobig)+' صورة كبيرة أوي على التخزين. صوّرها تاني بجودة أقل.');
   if(err.img)msgs.push(dig(err.img)+' صورة مش بتتفتح. جرّب صورة تانية.');
   if(err.store)msgs.push('مساحة الموبايل مش كفاية لحفظ الصور. امسح صور قديمة وجرّب تاني.');
