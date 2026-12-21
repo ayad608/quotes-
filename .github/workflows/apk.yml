@@ -1,0 +1,84 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, apk-wrapper ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare signing key
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/quotes.jks"
+          if [ -n "${{ secrets.KEYSTORE_B64 }}" ]; then
+            echo "Using the stored release key."
+            printf '%s' "${{ secrets.KEYSTORE_B64 }}" | base64 -d > "$KS"
+            echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            echo "No stored key yet: generating a fresh one for this build."
+            PW="$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+            keytool -genkeypair -v -keystore "$KS" -storepass "$PW" -keypass "$PW" \
+              -alias quotes -keyalg RSA -keysize 2048 -validity 10950 \
+              -dname "CN=Quotes App, O=Ayad, C=EG" >/dev/null
+            echo "KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
+          fi
+          echo "KEY_ALIAS=quotes" >> "$GITHUB_ENV"
+          echo "KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        run: |
+          set -euo pipefail
+          gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          cp "$APK" quotes-1.0.apk
+          ls -l quotes-1.0.apk
+          sha256sum quotes-1.0.apk
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="apk-v1.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" quotes-1.0.apk --clobber
+          else
+            gh release create "$TAG" quotes-1.0.apk \
+              --title "عروض الأسعار — تطبيق أندرويد 1.0" \
+              --notes-file android/RELEASE_NOTES.md
+          fi
+
+      - name: Keep the APK as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quotes-apk
+          path: quotes-1.0.apk
+          retention-days: 30
