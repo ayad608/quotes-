@@ -1111,11 +1111,65 @@ function loadImg(file){
    بجودة وأبعاد أقل لحد ما تدخل تحت الحد، فمفيش صورة بتترفض من غير ما نقول ليه. */
 const PHOTO_MAXB64=520000;
 function b64len(b){return Math.ceil(((b&&b.size)||0)/3)*4}
+/* بنجرّب كل طرق فتح الصورة بالترتيب: createImageBitmap بمقاس أصغر (أوفر للذاكرة)،
+   بعدها createImageBitmap عادي، بعدها <img> بعنوان blob، وأخيراً <img> بقراءة الملف كـ data URL.
+   الصورة ما بتفشلش غير لما كل الطرق تفشل. */
+function loadImgBlob(file,useData){
+  return new Promise((res,rej)=>{
+    let url=null,settled=false;
+    const im=new Image();
+    const done=ok=>{if(settled)return;settled=true;if(!ok&&url){try{URL.revokeObjectURL(url)}catch(e){}};ok?res({src:im,release:()=>{if(url){try{URL.revokeObjectURL(url)}catch(e){}}}}):rej(new Error('img'))};
+    const t=setTimeout(()=>done(false),20000);
+    im.onload=()=>{clearTimeout(t);done(true)};
+    im.onerror=()=>{clearTimeout(t);done(false)};
+    if(useData){
+      const fr=new FileReader();
+      fr.onload=()=>{im.src=String(fr.result||'')};
+      fr.onerror=()=>{clearTimeout(t);done(false)};
+      fr.readAsDataURL(file);
+    }else{
+      try{url=URL.createObjectURL(file)}catch(e){clearTimeout(t);done(false);return}
+      im.src=url;
+    }
+  });
+}
 async function photoSource(file){
-  if(file&&file.size>900*1024&&window.createImageBitmap){
-    try{const bm=await createImageBitmap(file,{resizeWidth:1600,resizeQuality:'high'});if(bm&&bm.width)return bm}catch(e){}
+  const tries=[];
+  if(window.createImageBitmap){
+    tries.push(async()=>{
+      let bm=null;
+      try{bm=await createImageBitmap(file,{resizeWidth:1600,resizeQuality:'high'})}
+      catch(e){bm=await createImageBitmap(file)}
+      if(!bm||!bm.width)throw new Error('bm');
+      return {src:bm,release:()=>{try{bm.close()}catch(e){}}};
+    });
   }
-  return await loadImg(file);
+  tries.push(()=>loadImgBlob(file,false));
+  tries.push(()=>loadImgBlob(file,true));
+  let last=null;
+  for(const t of tries){
+    try{const o=await t();if(o&&o.src)return o}catch(e){last=e}
+  }
+  throw last||new Error('img');
+}
+async function sniffPhoto(file){
+  try{
+    const b=new Uint8Array(await file.slice(0,64).arrayBuffer());
+    const s2=String.fromCharCode.apply(null,b);
+    if(b[0]===0xFF&&b[1]===0xD8)return 'jpeg';
+    if(b[0]===0x89&&b[1]===0x50)return 'png';
+    if(s2.slice(0,4)==='RIFF'&&s2.slice(8,12)==='WEBP')return 'webp';
+    if(s2.slice(0,6)==='GIF87a'||s2.slice(0,6)==='GIF89a')return 'gif';
+    if(s2.slice(4,8)==='ftyp'){
+      const brand=s2.slice(8,12).toLowerCase();
+      if(brand.indexOf('avif')===0||brand.indexOf('avis')===0)return 'avif';
+      if(/^(heic|heix|hevc|heim|heis|hevm|hevs|mif1|msf1)/.test(brand))return 'heic';
+      return 'video';
+    }
+    if((b[0]===0x49&&b[1]===0x49&&b[2]===0x2A)||(b[0]===0x4D&&b[1]===0x4D&&b[2]===0x00))return 'raw';
+    if(s2.slice(0,4)==='II*\x00'||s2.slice(0,4)==='MM\x00*')return 'raw';
+  }catch(e){}
+  return 'unknown';
 }
 function drawPhoto(src,max,q){
   const sw=src.width||src.naturalWidth||0, sh=src.height||src.naturalHeight||0;
@@ -1130,12 +1184,13 @@ function drawPhoto(src,max,q){
   return new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error('encode')),'image/jpeg',q));
 }
 async function compressPhoto(file){
-  const src=await photoSource(file);
+  const source=await photoSource(file);
+  const src=source.src;
   const steps=[[1000,0.72],[900,0.62],[800,0.55],[700,0.48],[600,0.42],[480,0.38]];
   let full=null;
   try{
-    for(const s of steps){
-      full=await drawPhoto(src,s[0],s[1]);
+    for(const st of steps){
+      full=await drawPhoto(src,st[0],st[1]);
       if(b64len(full)<=PHOTO_MAXB64)break;
     }
     if(!full)throw new Error('encode');
@@ -1145,7 +1200,7 @@ async function compressPhoto(file){
     if(!thumb||b64len(thumb)>PHOTO_MAXB64)thumb=full;
     return {full:full,thumb:thumb};
   }finally{
-    try{if(src&&src.close)src.close()}catch(e){}
+    try{if(source&&source.release)source.release()}catch(e){}
   }
 }
 /* طابور الصور اللي ما اترفعتش: بنحاول تاني لوحدنا، وبنقول للمستخدم لما تنجح */
@@ -1179,14 +1234,22 @@ async function addPhotoFiles(files){
   if(!IT){toast('افتح الصنف تاني وجرّب تضيف الصورة',6000);return}
   const arr=Array.from(files||[]);if(!arr.length)return;
   IT.photos=IT.photos||[];
-  const err={img:0,toobig:0,store:0,cloud:0,denied:0};
+  const err={img:0,toobig:0,store:0,cloud:0,denied:0,heic:0,raw:0,notimg:0};
   let ok=0,kept=0;
   toast('بنجهز الصور…',8000);
   for(const f of arr){
-    if(f&&f.type&&!/^image\//.test(f.type)){err.img++;continue}
+    if(f&&f.type&&!/^image\//.test(f.type)){err.notimg++;continue}
     let comp;
     try{comp=await compressPhoto(f)}
-    catch(e){if(e&&e.message==='toobig')err.toobig++;else err.img++;continue}
+    catch(e){
+      if(e&&e.message==='toobig'){err.toobig++;continue}
+      const kind=await sniffPhoto(f);
+      if(kind==='heic')err.heic++;
+      else if(kind==='raw')err.raw++;
+      else if(kind==='video')err.notimg++;
+      else err.img++;
+      continue;
+    }
     const id='ph'+uid();
     try{await PH.put(id,comp.full,comp.thumb)}
     catch(e){console.error('photo local',e);err.store++;continue}
@@ -1204,7 +1267,10 @@ async function addPhotoFiles(files){
   if(err.denied)msgs.push('السيرفر رفض حفظ '+dig(err.denied)+' صورة. اتحفظت على الموبايل بس ومش هتظهر على التليفون التاني. كلّم المسؤول.');
   if(err.cloud)msgs.push('مش قادر يرفع '+dig(err.cloud)+' صورة على السحابة دلوقتي. اتحفظت على الموبايل وهنحاول لوحدنا لحد ما تطلع.');
   if(err.toobig)msgs.push(dig(err.toobig)+' صورة كبيرة أوي على التخزين. صوّرها تاني بجودة أقل.');
-  if(err.img)msgs.push(dig(err.img)+' صورة مش بتتفتح. جرّب صورة تانية.');
+  if(err.heic)msgs.push('الصور بصيغة HEIC ودي صيغة البراوزر مش بيفتحها. من إعدادات الكاميرا غيّر الصيغة لـ JPEG وبعدها هتشتغل على طول.');
+  if(err.raw)msgs.push('الصورة بصيغة RAW. من إعدادات الكاميرا اختار JPEG وجرّب تاني.');
+  if(err.notimg)msgs.push('الملف ده مش صورة. اختار صورة من المعرض.');
+  if(err.img)msgs.push(dig(err.img)+' صورة مش بتتفتح. جرّب تصورها تاني أو اختار صورة تانية.');
   if(err.store)msgs.push('مساحة الموبايل مش كفاية لحفظ الصور. امسح صور قديمة وجرّب تاني.');
   if(msgs.length)toast(msgs.join(' · '),(msgs.length>1||err.denied||err.toobig||err.store)?9000:2400);
   render();
@@ -1402,7 +1468,7 @@ function itemView(){
   <div class="card"><h2>صور الصنف</h2><div class="strip">
    ${(it.photos||[]).map(p=>`<div class="pcell"><img data-photo="${esc(p)}" alt=""><button data-act="delPhoto" data-id="${esc(p)}" aria-label="حذف الصورة">×</button></div>`).join('')}
    <button class="addphoto" data-act="addPhotos">+ إضافة<br>صور</button></div>
-   <div class="note">${CLOUD?'الصور بتنضغط وبتترفع على السحابة، فبتظهر لكل المستخدمين.':'الصور تنضغط وتتحفظ في المتصفح، وبتشتغل من غير نت.'}</div></div>
+   <div class="note">${CLOUD?'الصور بتنضغط وبتترفع على السحابة، فبتظهر لكل المستخدمين.':'الصور تنضغط وتتحفظ في المتصفح، وبتشتغل من غير نت.'}${CLOUD?' لو صور الكاميرا بصيغة HEIC، غيّر إعداد الكاميرا لـ JPEG عشان تترفع.':''}</div></div>
   <div class="card"><h2>بيانات أساسية</h2>
    <div class="f"><label for="iname">اسم الصنف</label><input id="iname" data-it="name" value="${esc(it.name)}" placeholder="مثال: شيلر كاريير ٣٠ طن"></div>
    <div class="grid2"><div class="f"><label for="icode">الكود</label><input id="icode" class="num" data-it="code" value="${esc(it.code)}"></div>
