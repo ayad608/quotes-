@@ -204,7 +204,7 @@ const money=x=>n(x)+(S.settings.currency?' '+S.settings.currency:'');
 const fmtDate=iso=>{if(!iso)return '';const p=iso.split('-');return dig(+p[2]+'/'+(+p[1])+'/'+p[0])};
 const lines=t=>String(t||'').split('\n').map(x=>x.trim()).filter(Boolean);
 const br=s=>esc(s).replace(/\n/g,'<br>');
-function toast(m){const el=$('#toastmsg');el.textContent=m;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2400)}
+function toast(m,ms){const el=$('#toastmsg');el.textContent=m;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),ms||2400)}
 function confirmTap(btn,fn){if(btn.dataset.armed){fn();return}btn.dataset.armed=1;const old=btn.textContent;btn.textContent='اضغط مرة أخرى للتأكيد';setTimeout(()=>{delete btn.dataset.armed;btn.textContent=old},3000)}
 
 /* ============ storage: local cache + cloud sync ============ */
@@ -392,7 +392,7 @@ function startSync(){
   FB.api.onSnapshot(FB.api.doc(FB.db,'meta','settings'),snap=>{
     if(snap.exists()){S.settings=normSettings(snap.data());MIG={on:false}
       if(!FB.migrated&&needsMigrate()){FB.migrated=true;migrateLocal()}
-      else{setTimeout(()=>{if(AUTH.state==='ready')repairMissing()},4000)}}
+      else{setTimeout(()=>{if(AUTH.state==='ready'){repairMissing();retryPhotos()}},4000)}}
     else if(!FB.migrated){FB.migrated=true;migrateLocal()}
     softRender();
   },e=>syncError(e));
@@ -1107,31 +1107,98 @@ function loadImg(file){
     im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('img'))};
     im.src=u;});
 }
+/* كل صورة لازم تنزل تحت حد السحابة (700000 حرف). بنقيس الحجم قبل الرفع وبنعيد الضغط
+   بجودة وأبعاد أقل لحد ما تدخل تحت الحد، فمفيش صورة بتترفض من غير ما نقول ليه. */
+const PHOTO_MAXB64=520000;
+function b64len(b){return Math.ceil(((b&&b.size)||0)/3)*4}
+async function photoSource(file){
+  if(file&&file.size>900*1024&&window.createImageBitmap){
+    try{const bm=await createImageBitmap(file,{resizeWidth:1600,resizeQuality:'high'});if(bm&&bm.width)return bm}catch(e){}
+  }
+  return await loadImg(file);
+}
+function drawPhoto(src,max,q){
+  const sw=src.width||src.naturalWidth||0, sh=src.height||src.naturalHeight||0;
+  if(!sw||!sh)return Promise.reject(new Error('img'));
+  const sc=Math.min(1,max/Math.max(sw,sh));
+  const c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(sw*sc));c.height=Math.max(1,Math.round(sh*sc));
+  const x=c.getContext('2d');
+  if(!x)return Promise.reject(new Error('canvas'));
+  try{x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high'}catch(e){}
+  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(src,0,0,c.width,c.height);
+  return new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error('encode')),'image/jpeg',q));
+}
 async function compressPhoto(file){
-  const im=await loadImg(file);
-  const draw=(max,q)=>{const sc=Math.min(1,max/Math.max(im.naturalWidth||1,im.naturalHeight||1));
-    const c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.naturalWidth*sc));c.height=Math.max(1,Math.round(im.naturalHeight*sc));
-    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
-    return new Promise(r=>c.toBlob(r,'image/jpeg',q))};
-  const full=await draw(1000,0.72), thumb=await draw(320,0.68);
-  return {full,thumb};
+  const src=await photoSource(file);
+  const steps=[[1000,0.72],[900,0.62],[800,0.55],[700,0.48],[600,0.42],[480,0.38]];
+  let full=null;
+  try{
+    for(const s of steps){
+      full=await drawPhoto(src,s[0],s[1]);
+      if(b64len(full)<=PHOTO_MAXB64)break;
+    }
+    if(!full)throw new Error('encode');
+    if(b64len(full)>PHOTO_MAXB64)throw new Error('toobig');
+    let thumb=null;
+    try{thumb=await drawPhoto(src,320,0.68)}catch(e){}
+    if(!thumb||b64len(thumb)>PHOTO_MAXB64)thumb=full;
+    return {full:full,thumb:thumb};
+  }finally{
+    try{if(src&&src.close)src.close()}catch(e){}
+  }
 }
 async function addPhotoFiles(files){
-  if(!IT)return;
+  if(!IT){toast('افتح الصنف تاني وجرّب تضيف الصورة',6000);return}
   const arr=Array.from(files||[]);if(!arr.length)return;
-  let ok=0,fail=0;
+  IT.photos=IT.photos||[];
+  const err={img:0,toobig:0,store:0,cloud:0,denied:0};
+  let ok=0,kept=0;
+  toast('بنجهز الصور…',8000);
   for(const f of arr){
+    if(f&&f.type&&!/^image\//.test(f.type)){err.img++;continue}
+    let comp;
+    try{comp=await compressPhoto(f)}
+    catch(e){if(e&&e.message==='toobig')err.toobig++;else err.img++;continue}
+    const id='ph'+uid();
+    try{await PH.put(id,comp.full,comp.thumb)}
+    catch(e){console.error('photo local',e);err.store++;continue}
     try{
-      if(!/^image\//.test(f.type)){fail++;continue}
-      const {full,thumb}=await compressPhoto(f);
-      const id='ph'+uid();
-      await PH.put(id,full,thumb);
-      try{await savePhotoCloud(id,full,thumb,IT.id)}catch(e){console.error(e)}
+      await savePhotoCloud(id,comp.full,comp.thumb,IT.id);
       IT.photos.push(id);ok++;
-    }catch(e){console.error(e);fail++}
+    }catch(e){
+      console.error('photo cloud',e);
+      const code=(e&&e.code)||'';
+      if(code==='permission-denied')err.denied++;else err.cloud++;
+      IT.photos.push(id);kept++;
+    }
   }
-  if(ok){IT.isNew?'':put('items',clean(IT));toast('تم إضافة '+dig(ok)+' صورة');render()}
-  else if(fail)toast('تعذر إضافة الصور. جرّب صورة أخرى.');
+  if(ok||kept){if(!IT.isNew)put('items',clean(IT))}
+  const msgs=[];
+  if(ok)msgs.push('تم إضافة '+dig(ok)+' صورة');
+  if(err.denied)msgs.push('السيرفر رفض حفظ '+dig(err.denied)+' صورة. اتحفظت على الموبايل بس ومش هتظهر على التليفون التاني. كلّم المسؤول.');
+  if(err.cloud)msgs.push('مش قادر يرفع '+dig(err.cloud)+' صورة على السحابة. اتحفظت على الموبايل وهنحاول نرفعها تاني.');
+  if(err.toobig)msgs.push(dig(err.toobig)+' صورة كبيرة أوي على التخزين. صوّرها تاني بجودة أقل.');
+  if(err.img)msgs.push(dig(err.img)+' صورة مش بتتفتح. جرّب صورة تانية.');
+  if(err.store)msgs.push('مساحة الموبايل مش كفاية لحفظ الصور. امسح صور قديمة وجرّب تاني.');
+  if(msgs.length)toast(msgs.join(' · '),(msgs.length>1||err.denied||err.toobig||err.store)?9000:2400);
+  render();
+}
+/* الصور اللي اتحفظت على الموبايل ومش على السحابة بتترفع لوحدها أول ما البرنامج يفتح (مرة كل يوم) */
+async function retryPhotos(){
+  if(localOnly()||!S.items.length)return;
+  try{const k='quotes-photofix-'+today();if(localStorage.getItem(k)==='done')return;localStorage.setItem(k,'done')}catch(e){}
+  const ids=[];
+  S.items.forEach(it=>(it.photos||[]).forEach(p=>{if(p&&ids.indexOf(p)<0)ids.push(p)}));
+  for(const id of ids.slice(0,40)){
+    try{
+      const p=await PH.get(id);
+      if(!p||!p.full)continue;
+      const d=await FB.api.getDoc(FB.api.doc(FB.db,'photos',id));
+      if(d.exists())continue;
+      await savePhotoCloud(id,p.full,p.thumb||p.full,'');
+    }catch(e){}
+  }
 }
 async function dropPhoto(id){
   if(!IT)return;
