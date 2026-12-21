@@ -1042,6 +1042,9 @@ async function loadLibs(){
 }
 /* ============ warehouse: helpers ============ */
 const CATS={chiller:'شيلر',part:'قطعة غيار',other:'صنف آخر'};
+/* حالة الشيلر: القايمة في مكان واحد. أي قيمة قديمة مش موجودة هنا بتتضاف لوحدها وقت العرض */
+const CONDS=['','جديد','كسر زيرو','استيراد','مستعمل مجدد','مستعمل'];
+function condOptions(cur){const l=CONDS.slice();if(cur&&l.indexOf(cur)<0)l.push(cur);return l.map(v=>`<option value="${esc(v)}" ${cur===v?'selected':''}>${v?esc(v):'—'}</option>`).join('')}
 const MVT={in:'وارد',out:'منصرف'};
 let IT=null,WH=null,SI=null;
 function qtyIndex(){
@@ -1484,7 +1487,7 @@ function itemView(){
    <div class="grid2"><div class="f"><label for="cre">الفريون</label><input id="cre" class="num" data-sp="refrigerant" value="${esc(it.chiller.refrigerant)}" placeholder="R134a"></div>
    <div class="f"><label for="cpo">الكهرباء</label><input id="cpo" data-sp="power" value="${esc(it.chiller.power)}" placeholder="380 فولت - 3 فاز"></div></div>
    <div class="grid3"><div class="f"><label for="cco">الكومبريسور</label><input id="cco" data-sp="compressor" value="${esc(it.chiller.compressor)}"></div>
-   <div class="f"><label for="cst">الحالة</label><select id="cst" data-sp="condition">${['','جديد','مستعمل مجدد','مستعمل'].map(v=>`<option value="${v}" ${it.chiller.condition===v?'selected':''}>${v||'—'}</option>`).join('')}</select></div>
+   <div class="f"><label for="cst">الحالة</label><select id="cst" data-sp="condition">${condOptions(it.chiller.condition)}</select></div>
    <div class="f"><label for="cye">سنة الصنع</label><input id="cye" class="num" inputmode="numeric" data-sp="year" value="${esc(it.chiller.year)}"></div></div></div>`:''}
   ${it.cat==='part'?`<div class="card"><h2>بيانات قطعة الغيار</h2>
    <div class="grid2"><div class="f"><label for="ppn">رقم القطعة</label><input id="ppn" class="num" data-sp="partNo" value="${esc(it.part.partNo)}"></div>
