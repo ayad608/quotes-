@@ -433,6 +433,19 @@ function addMove(m){
 }
 let FORCE_MIG=false;
 function localCounts(){const L=LOCAL_SNAP||{};const c=k=>(L[k]||[]).length;return {q:c('quotes'),c:c('customers'),l:c('ledger'),i:c('items'),m:c('moves')}}
+function storageDiag(){
+  let raw='';try{raw=localStorage.getItem(LS)||''}catch(e){}
+  let ok=false,st={q:0,c:0,l:0,i:0,m:0};
+  try{const o=JSON.parse(raw);
+    if(o&&typeof o==='object'){ok=true;st={q:(o.quotes||[]).length,c:(o.customers||[]).length,l:(o.ledger||[]).length,i:(o.items||[]).length,m:(o.moves||[]).length}}
+  }catch(e){}
+  return {len:raw.length,ok:ok,st:st,n:localCounts()};
+}
+function dumpRaw(){
+  let raw='';try{raw=localStorage.getItem(LS)||''}catch(e){}
+  if(!raw){toast('مفيش بيانات محفوظة على المفتاح الأساسي');return}
+  saveFile('quotes-raw-'+today()+'.json',raw);
+}
 function scanKeys(){
   const out=[];
   try{
@@ -948,6 +961,9 @@ function settingsView(){
    <div class="note" style="font-size:11px;direction:ltr;text-align:left">${esc((FB.me&&FB.me.raw)||'')}</div>
    <div class="spec"><span>الاتصال</span><b>${FB.offline?'غير متصل':'متصل'}</b></div>
    <div class="spec"><span>بيانات محفوظة على الموبايل</span><b>${dig(localCounts().q)} عرض · ${dig(localCounts().c)} عميل</b></div>
+   <div class="spec"><span>الملف الأساسي ${esc(LS)}</span><b>${dig(storageDiag().len)} حرف · ${storageDiag().ok?'سليم':'غير مقروء'}</b></div>
+   <div class="spec"><span>المخزّن داخل الملف</span><b>${dig(storageDiag().st.q)} عرض · ${dig(storageDiag().st.c)} عميل · ${dig(storageDiag().st.i)} صنف</b></div>
+   <div class="btns"><button class="btn sm" data-act="dumpRaw">نزّل الملف الخام</button></div>
    <div class="spec"><span>حالة رفع بيانات الموبايل</span><b>${esc(migFlag()==='done'?'تم الرفع':(migFlag()==='empty'?'مفيش بيانات':'لم يتم'))}</b></div>
    ${(localCounts().q||localCounts().c||localCounts().i||localCounts().m)?`<button class="btn soft" data-act="migNow">ارفع بيانات الموبايل على السحابة</button>`:''}
    ${(!localCounts().q&&!localCounts().c)?`<div class="warnbox">مفيش عروض ولا عملاء محفوظين على المتصفح ده. تحت قائمة بكل المفاتيح الموجودة، ولو فيه مفتاح فيه بيانات هيظهر جنبه العدد.</div>
@@ -1371,7 +1387,8 @@ async function restoreFromFile(file){
       o=JSON.parse(await file.text());
     }
     if(!o||typeof o!=='object')throw new Error('bad');
-    if(CLOUD&&!isOwner()){toast('الاسترجاع الكامل متاح لحساب المالك فقط');return}
+    const cloudEmpty=!S.quotes.length&&!S.customers.length&&!S.items.length&&!S.moves.length&&!S.ledger.length;
+    if(CLOUD&&!isOwner()&&!cloudEmpty){toast('الاسترجاع الكامل متاح لحساب المالك فقط');return}
     const known=['customers','quotes','ledger','warehouses','items'].filter(k=>Array.isArray(o[k])).length;
     if(!known)throw new Error('bad');
     S=normalize(o);
@@ -1396,6 +1413,7 @@ const acts={
   migRetry(){migrateLocal()},
   migNow(){FORCE_MIG=true;migrateLocal()},
   recKey(d){recoverKey(d.id)},
+  dumpRaw(){dumpRaw()},
   doLogout(){doLogout()},
   doReset(){doReset()},
   doReload(){location.reload()},
