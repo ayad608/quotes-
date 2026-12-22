@@ -875,7 +875,7 @@ const ICON={
   settings:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>'
 };
 function nav(){
-  const cur=['quote'].includes(view.name)?'quotes':['customer','statement'].includes(view.name)?'customers':['wh','item'].includes(view.name)?'stock':view.name==='cashnew'?'cash':view.name==='custodyedit'?'custody':view.name;
+  const cur=['quote'].includes(view.name)?'quotes':['customer','statement'].includes(view.name)?'customers':['wh','item'].includes(view.name)?'stock':view.name==='cashnew'?'cash':(view.name==='custodyedit'||view.name==='custodyemp')?'custody':view.name;
   return `<nav class="nav">${[['quotes','عروض'],['stock','مخازن'],['cash','خزينة'],['custody','العهد'],['customers','عملاء'],['settings','إعدادات']].map(([k,l])=>`<button data-act="tab" data-id="${k}" class="${cur===k?'on':''}">${ICON[k]}<span>${l}</span></button>`).join('')}</nav>`;
 }
 function render(){
@@ -888,7 +888,7 @@ function render(){
     else if(v==='customer')h=customerView();else if(v==='statement')h=statementView();
     else if(v==='stock')h=stockView();else if(v==='wh')h=whView();else if(v==='item')h=itemView();else if(v==='log')h=logView();
     else if(v==='cash')h=cashView();else if(v==='cashnew')h=cashFormView();
-    else if(v==='custody')h=custodyView();else if(v==='custodyedit')h=custodyFormView();
+    else if(v==='custody')h=custodyView();else if(v==='custodyemp')h=custodyEmpView();else if(v==='custodyedit')h=custodyFormView();
     else h=settingsView();
     $('#app').innerHTML=`<div class="wrap">${h}</div>`+nav();
     if(v==='quotes')quotesList();if(v==='customers')customersList();if(v==='stock')stockList();
@@ -1072,22 +1072,73 @@ function cashFormView(){
 
 /* ----- العهد ----- */
 let CU=null;
-const CUF={t:''};
+const CUF={t:'',v:'emp'};let CUE='';
+function empKey(v){const t=String(v||'').replace(/\s+/g,' ').trim();return t?t.toLowerCase():'__none'}
+function empDisplay(v){return String(v||'').replace(/\s+/g,' ').trim()||'بدون موظف'}
+function custodyEmpList(){
+  const seen={},out=[];
+  S.custody.forEach(r=>{const n=String(r.emp||'').replace(/\s+/g,' ').trim();if(n&&!seen[n.toLowerCase()]){seen[n.toLowerCase()]=1;out.push(n)}});
+  return out.sort((a,b)=>a.localeCompare(b,'ar'));
+}
+function canonEmp(v){
+  const t=String(v||'').replace(/\s+/g,' ').trim();
+  if(!t)return '';
+  const hit=custodyEmpList().find(n=>n.toLowerCase()===t.toLowerCase());
+  return hit||t;
+}
+function custodyEmpGroups(){
+  const m={};
+  S.custody.forEach(r=>{
+    const k=empKey(r.emp);
+    if(!m[k])m[k]={key:k,name:empDisplay(r.emp),out:0,back:0,total:0};
+    m[k].total++;if(r.returned)m[k].back++;else m[k].out++;
+  });
+  return Object.keys(m).map(k=>m[k]).sort((a,b)=>b.out-a.out||b.total-a.total||a.name.localeCompare(b.name,'ar'));
+}
+function custodyRow(r){
+  return `<button class="row" data-act="openCustody" data-id="${esc(r.id)}">
+    <div class="r1"><b>${esc(r.name)||'بدون وصف'}</b><span class="chip ${r.returned?'':'owe'}">${r.returned?'رجعت':'في العهدة'}</span></div>
+    <div class="r2">${esc(empDisplay(r.emp))}</div>
+    <div class="r3"><span>${fmtDate(r.date)}${toNum(r.qty)>1?' · عدد '+n(r.qty):''}</span><b>${r.returned?'رجع '+fmtDate(r.returned):''}</b></div></button>`;
+}
 function custodyRowsHTML(){
   const list=S.custody.filter(r=>!CUF.t||(CUF.t==='open'?!r.returned:!!r.returned)).slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))||(b.at||0)-(a.at||0));
   if(!list.length)return '<div class="note">لا توجد عهد بعد. اضغط «+ عهد جديد» لتسجيل أول عهدة.</div>';
-  return list.map(r=>`<button class="row" data-act="openCustody" data-id="${esc(r.id)}">
-    <div class="r1"><b>${esc(r.name)||'بدون وصف'}</b><span class="chip ${r.returned?'':'owe'}">${r.returned?'رجعت':'في العهدة'}</span></div>
-    <div class="r2">${esc(r.emp)||'بدون موظف'}</div>
-    <div class="r3"><span>${fmtDate(r.date)}${toNum(r.qty)>1?' · عدد '+n(r.qty):''}</span><b>${r.returned?'رجع '+fmtDate(r.returned):''}</b></div></button>`).join('');
+  return list.map(custodyRow).join('');
+}
+function custodyEmpRow(g){
+  return `<button class="row" data-act="openEmpCustody" data-id="${esc(g.key)}">
+    <div class="r1"><b>${esc(g.name)}</b>${g.out?`<span class="chip owe">${dig(g.out)} في العهدة</span>`:'<span class="chip">كلها رجعت</span>'}</div>
+    <div class="r3"><span>${dig(g.total)} عهدة</span><b>${dig(g.back)} رجعت</b></div></button>`;
 }
 function custodyView(){
   const openN=S.custody.filter(r=>!r.returned).length;
+  const groups=custodyEmpGroups();
+  const byEmp=CUF.v!=='all';
+  const body=byEmp
+    ? `<div class="card"><h2>العهد بالموظف</h2>${groups.length?groups.map(custodyEmpRow).join(''):'<div class="note">لا توجد عهد بعد. اضغط «+ عهد جديد» لتسجيل أول عهدة.</div>'}</div>`
+    : `<div class="tabs">${[['','الكل'],['open','في العهدة'],['back','رجعت']].map(([k,l])=>`<button data-act="cuf" data-id="${k}" class="${CUF.t===k?'on':''}">${l}</button>`).join('')}</div>
+       <div class="card"><h2>كل العهد</h2>${custodyRowsHTML()}</div>`;
   return bar('العهد','','',dig(S.custody.length)+' عهد')+`<div class="stack">
   <div class="tiles"><div class="tile"><span>في العهدة</span><b>${dig(openN)}</b></div><div class="tile"><span>رجعت</span><b>${dig(S.custody.length-openN)}</b></div></div>
-  <div class="tabs">${[['','الكل'],['open','في العهدة'],['back','رجعت']].map(([k,l])=>`<button data-act="cuf" data-id="${k}" class="${CUF.t===k?'on':''}">${l}</button>`).join('')}</div>
-  <div class="card"><h2>العهد</h2>${custodyRowsHTML()}</div></div>
+  <div class="seg">${[['emp','بالموظف'],['all','كل العهد']].map(([k,l])=>`<button data-act="cuv" data-id="${k}" class="${(byEmp?'emp':'all')===k?'on':''}">${l}</button>`).join('')}</div>
+  ${body}</div>
   <button class="fab" data-act="newCustody">+ عهد جديد</button>`;
+}
+function custodyEmpView(){
+  const g=custodyEmpGroups().find(x=>x.key===CUE)||{name:'بدون موظف',out:0,back:0,total:0};
+  const rows=S.custody.filter(r=>empKey(r.emp)===CUE).sort((a,b)=>String(b.date).localeCompare(String(a.date))||(b.at||0)-(a.at||0));
+  return bar(esc(g.name),backBtn('tab','custody'),'',dig(g.out)+' في العهدة · '+dig(g.back)+' رجعت')+`<div class="stack">
+  <div class="card"><h2>عهد ${esc(g.name)}</h2>${rows.length?rows.map(custodyRow).join(''):'<div class="note">لا توجد عهد لهذا الموظف.</div>'}</div>
+  <button class="btn soft" data-act="newCustodyFor">+ عهد جديد لهذا الموظف</button></div>`;
+}
+function empFieldHTML(r){
+  const names=custodyEmpList();
+  const typed=String(r.emp||'').replace(/\s+/g,' ').trim();
+  if(!names.length)return `<div class="f"><label for="cue2">الموظف المستلم</label><input id="cue2" data-cu="emp" value="${esc(typed)}" placeholder="اكتب اسم الموظف"></div>`;
+  const isNew=!!r._new||!typed||names.indexOf(typed)<0;
+  return `<div class="f"><label for="cue">الموظف المستلم</label><select id="cue" data-cu2="emp">${names.map(n=>`<option value="${esc(n)}" ${!isNew&&typed===n?'selected':''}>${esc(n)}</option>`).join('')}<option value="__new" ${isNew?'selected':''}>+ موظف جديد</option></select></div>`+
+    (isNew?`<div class="f"><label for="cue2">اسم الموظف الجديد</label><input id="cue2" data-cu="emp" value="${esc(isNew?typed:'')}" placeholder="اكتب اسم الموظف"></div>`:'');
 }
 function custodyFormView(){
   const r=CU||{};
@@ -1097,7 +1148,7 @@ function custodyFormView(){
    <div class="grid3"><div class="f"><label for="cuq">العدد</label><input id="cuq" class="num" inputmode="decimal" data-cu="qty" value="${esc(r.qty)}"></div>
    <div class="f"><label for="cuu">الوحدة</label><input id="cuu" data-cu="unit" value="${esc(r.unit)}" placeholder="قطعة"></div>
    <div class="f"><label for="cud">تاريخ الاستلام</label><input id="cud" type="date" data-cu="date" value="${esc(r.date||today())}"></div></div>
-   <div class="f"><label for="cue">الموظف المستلم</label><input id="cue" data-cu="emp" value="${esc(r.emp)}"></div>
+   ${empFieldHTML(r)}
    <div class="f"><label for="cur">تاريخ الرجوع (لو رجعت)</label><input id="cur" type="date" data-cu="returned" value="${esc(r.returned)}"></div>
    <div class="f"><label for="cux">ملاحظات</label><textarea id="cux" data-cu="notes" rows="2">${esc(r.notes)}</textarea></div></div>
   ${r.id?`<div class="btns">${r.returned?'':`<button class="btn pri" data-act="cuReturn" data-id="${esc(r.id)}">رجعت النهاردة</button>`}<button class="btn dng" data-act="cuDel" data-id="${esc(r.id)}">حذف العهد</button></div>`:''}
@@ -1843,8 +1894,11 @@ const acts={
   newCustody(){CU={name:'',qty:1,unit:'',emp:'',date:today(),returned:'',notes:''};go('custodyedit')},
   openCustody(d){const r=S.custody.find(x=>x.id===d.id);if(!r)return;CU=clean(r);go('custodyedit')},
   cuf(d){CUF.t=d.id;render()},
+  cuv(d){CUF.v=d.id;render()},
+  openEmpCustody(d){CUE=String(d.id||'__none');go('custodyemp')},
+  newCustodyFor(){const g=custodyEmpGroups().find(x=>x.key===CUE);CU={name:'',qty:1,unit:'',emp:(g&&CUE!=='__none')?g.name:'',date:today(),returned:'',notes:'',_new:0};go('custodyedit')},
   cuSave(){if(!CU)return;if(!String(CU.name||'').trim()){toast('اكتب اسم الصنف أو الوصف');return}
-    const rec={id:CU.id||uid(),name:String(CU.name).trim(),qty:toNum(CU.qty)||1,unit:String(CU.unit||''),emp:String(CU.emp||'').trim(),date:CU.date||today(),returned:CU.returned||'',notes:String(CU.notes||''),by:CU.by||FB.uid,byName:CU.byName||meName(),at:CU.at||Date.now()};
+    const rec={id:CU.id||uid(),name:String(CU.name).trim(),qty:toNum(CU.qty)||1,unit:String(CU.unit||''),emp:canonEmp(CU.emp),date:CU.date||today(),returned:CU.returned||'',notes:String(CU.notes||''),by:CU.by||FB.uid,byName:CU.byName||meName(),at:CU.at||Date.now()};
     if(!custodyPut(rec))return;CU=null;toast('تم حفظ العهد');go('custody')},
   cuReturn(d,b){confirmTap(b,()=>{if(!CU)return;CU.returned=today();acts.cuSave()})},
   cuDel(d,b){confirmTap(b,()=>{custodyDel(d.id);CU=null;toast('تم حذف العهد');go('custody')})},
@@ -1887,6 +1941,7 @@ document.addEventListener('change',e=>{
   if(t.id==='photofile'&&t.files&&t.files.length){addPhotoFiles(t.files);t.value='';return}
   if(t.id==='logu'){LOGF.u=t.value;render();return}
   if(t.dataset.ca){CA=CA||{};CA[t.dataset.ca]=t.value;return}
+  if(t.dataset.cu2){CU=CU||{};if(t.value==='__new'){CU._new=1;CU.emp=''}else{CU._new=0;CU.emp=t.value}render();return}
   if(t.dataset.cu){CU=CU||{};CU[t.dataset.cu]=t.value;return}
   if(t.id==='icat'){IT.cat=t.value;render();return}
 });
