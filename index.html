@@ -192,6 +192,7 @@ const toNum=v=>{const s=String(v==null?'':v).replace(/[٠-٩]/g,d=>AR.indexOf(d)
 const DEFAULTS={
   company:'الوطنية للتبريد والتكييف', dept:'ادارة التسويق والمبيعات', phones:'01024700495 _ 01272300103',
   currency:'ج.م', arabicDigits:true, stamp:true, nextNo:101,
+  expCats:['خامات','العدد','بنزين','اعاشة'],
   closing:'نتمنى ان ينول العرض قبول سيادتكم ......',
   terms:['ملحوظة: العرض غير شامل قيمة الضريبة المضافة.','شروط الدفع: 80% نقدا عند التعاقد و20% عند الاستلام.','مدة سريان العرض 7 ايام.','العرض غير شامل النقل والرفع والتراخيص اللازمة.']
 };
@@ -375,7 +376,7 @@ async function loadMe(uid){
   if(v.active===false)throw new Error('inactive');
   FB.me=meFromData(uid,v);
 }
-function normSettings(v){const o={...DEFAULTS,...(v||{})};if(!Array.isArray(o.terms))o.terms=[...DEFAULTS.terms];delete o.id;return o}
+function normSettings(v){const o={...DEFAULTS,...(v||{})};if(!Array.isArray(o.terms))o.terms=[...DEFAULTS.terms];if(!Array.isArray(o.expCats))o.expCats=[...DEFAULTS.expCats];delete o.id;return o}
 function normRow(col,d,id){
   const o={...(d||{}),id:id};
   if(col==='moves'){o.qty=toNum(o.qty);o.type=(o.type==='out'||o.type==='adjust')?o.type:'in';o.at=o.at&&o.at.toMillis?o.at.toMillis():o.at}
@@ -394,14 +395,27 @@ const custodyKey=id=>'custody_'+id;
 function normCash(o){
   o=o||{};
   return {id:String(o.id||''),date:String(o.date||today()),type:o.type==='out'?'out':'in',
-    amount:toNum(o.amount),desc:String(o.desc||''),customerId:String(o.customerId||''),
+    amount:toNum(o.amount),desc:String(o.desc||''),customerId:String(o.customerId||''),cat:String(o.cat||''),
     by:String(o.by||''),byName:String(o.byName||''),at:toNum(o.at)||0};
 }
 function normCustody(o){
   o=o||{};
   return {id:String(o.id||''),name:String(o.name||''),qty:toNum(o.qty)||1,unit:String(o.unit||''),
     emp:String(o.emp||''),date:String(o.date||today()),returned:String(o.returned||''),
+    value:toNum(o.value),cat:String(o.cat||''),
     notes:String(o.notes||''),by:String(o.by||''),byName:String(o.byName||''),at:toNum(o.at)||0};
+}
+const MONTHS=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+function monthLabel(m){const p=String(m||'').split('-');const y=+p[0],i=+p[1]-1;return (MONTHS[i]||'')+' '+dig(y)}
+function shiftMonth(m,d){const p=String(m||today().slice(0,7)).split('-');const dt=new Date(+p[0],(+p[1]-1)+d,1);return dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')}
+function expCats(){const a=(S.settings&&S.settings.expCats)||[];return Array.isArray(a)?a.slice():[]}
+function addExpCat(name){
+  const n=String(name||'').replace(/\s+/g,' ').trim();
+  if(!n)return '';
+  const a=expCats();
+  const hit=a.find(x=>String(x).toLowerCase()===n.toLowerCase());
+  if(hit)return hit;
+  a.push(n);S.settings.expCats=a;saveSettings();return n;
 }
 function cashPut(rec){
   const r=normCash(clean(rec));r.by=r.by||FB.uid;r.byName=r.byName||meName();r.at=r.at||Date.now();
@@ -872,11 +886,12 @@ const ICON={
   stock:'<svg viewBox="0 0 24 24"><path d="M3 8.5 12 4l9 4.5v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 8.5h18M9 20.5v-6h6v6"/></svg>',
   cash:'<svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.4"/><path d="M6 10v4M18 10v4"/></svg>',
   custody:'<svg viewBox="0 0 24 24"><path d="M9 3.5h6v3H9z"/><path d="M7.5 4.6H5v15.9h14V4.6h-2.5"/><path d="M8.5 12h7M8.5 16h4.5"/></svg>',
+  expenses:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   settings:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>'
 };
 function nav(){
-  const cur=['quote'].includes(view.name)?'quotes':['customer','statement'].includes(view.name)?'customers':['wh','item'].includes(view.name)?'stock':view.name==='cashnew'?'cash':(view.name==='custodyedit'||view.name==='custodyemp')?'custody':view.name;
-  return `<nav class="nav">${[['quotes','عروض'],['stock','مخازن'],['cash','خزينة'],['custody','العهد'],['customers','عملاء'],['settings','إعدادات']].map(([k,l])=>`<button data-act="tab" data-id="${k}" class="${cur===k?'on':''}">${ICON[k]}<span>${l}</span></button>`).join('')}</nav>`;
+  const cur=['quote'].includes(view.name)?'quotes':['customer','statement'].includes(view.name)?'customers':['wh','item'].includes(view.name)?'stock':view.name==='cashnew'?'cash':(view.name==='custodyedit'||view.name==='custodyemp')?'custody':(view.name==='expcat'||view.name==='expnewcat')?'expenses':view.name;
+  return `<nav class="nav">${[['quotes','عروض'],['stock','مخازن'],['cash','خزينة'],['custody','عهد'],['expenses','مصروفات'],['customers','عملاء'],['settings','إعدادات']].map(([k,l])=>`<button data-act="tab" data-id="${k}" class="${cur===k?'on':''}">${ICON[k]}<span>${l}</span></button>`).join('')}</nav>`;
 }
 function render(){
   try{
@@ -888,6 +903,7 @@ function render(){
     else if(v==='customer')h=customerView();else if(v==='statement')h=statementView();
     else if(v==='stock')h=stockView();else if(v==='wh')h=whView();else if(v==='item')h=itemView();else if(v==='log')h=logView();
     else if(v==='cash')h=cashView();else if(v==='cashnew')h=cashFormView();
+    else if(v==='expenses')h=expView();else if(v==='expcat')h=expCatView();else if(v==='expnewcat')h=expCatFormView();
     else if(v==='custody')h=custodyView();else if(v==='custodyemp')h=custodyEmpView();else if(v==='custodyedit')h=custodyFormView();
     else h=settingsView();
     $('#app').innerHTML=`<div class="wrap">${h}</div>`+nav();
@@ -1055,7 +1071,8 @@ function cashView(){
    <div style="font-size:28px;font-weight:700;color:${b.net<0?'var(--bad)':'var(--good)'}">${money(b.net)}</div>
    <div class="tiles" style="margin-top:10px"><div class="tile"><span>وارد</span><b>${money(b.inn)}</b></div><div class="tile"><span>منصرف</span><b>${money(b.outn)}</b></div></div></div>
   <div class="tabs">${[['','الكل'],['in','وارد'],['out','منصرف']].map(([k,l])=>`<button data-act="cf" data-id="${k}" class="${CF.t===k?'on':''}">${l}</button>`).join('')}</div>
-  <div class="card"><h2>الحركات</h2><div id="calist">${cashRowsHTML()}</div></div></div>
+  <div class="card"><h2>الحركات</h2><div id="calist">${cashRowsHTML()}</div></div>
+  <button class="btn soft" data-act="tab" data-id="expenses">تقرير المصروفات الشهري ›</button></div>
   <button class="fab" data-act="newCash">+ حركة جديدة</button>`;
 }
 function cashFormView(){
@@ -1066,7 +1083,9 @@ function cashFormView(){
    <div class="grid2"><div class="f"><label for="cam">المبلغ</label><input id="cam" class="num" inputmode="decimal" data-ca="amount" value="${esc(r.amount)}"></div>
    <div class="f"><label for="cad">التاريخ</label><input id="cad" type="date" data-ca="date" value="${esc(r.date||today())}"></div></div>
    <div class="f"><label for="cax">البيان</label><input id="cax" data-ca="desc" value="${esc(r.desc)}" placeholder="مثال: تحصيل من عميل / مصاريف نقل"></div>
-   <div class="f"><label for="cac">العميل (اختياري)</label><select id="cac" data-ca="customerId"><option value="">— بدون عميل —</option>${S.customers.slice().sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar')).map(c=>`<option value="${esc(c.id)}" ${r.customerId===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div></div>
+   <div class="f"><label for="cac">العميل (اختياري)</label><select id="cac" data-ca="customerId"><option value="">— بدون عميل —</option>${S.customers.slice().sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar')).map(c=>`<option value="${esc(c.id)}" ${r.customerId===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+   ${(r.type||'in')==='out'?`<div class="f"><label for="cakt">البند</label><select id="cakt" data-ca2="cat"><option value="">بدون بند</option>${expCats().map(c=>`<option value="${esc(c)}" ${r.cat===c?'selected':''}>${esc(c)}</option>`).join('')}<option value="__new" ${r.cat==='__new'?'selected':''}>+ بند جديد</option></select></div>
+   ${r.cat==='__new'?`<div class="f"><label for="cakn">اسم البند الجديد</label><input id="cakn" data-ca="newCat" value="${esc(r.newCat||'')}" placeholder="مثال: صيانة"></div>`:''}`:''}</div>
   ${r.id?`<button class="btn dng" data-act="caDel" data-id="${esc(r.id)}">حذف الحركة</button>`:''}</div>`;
 }
 
@@ -1149,10 +1168,65 @@ function custodyFormView(){
    <div class="f"><label for="cuu">الوحدة</label><input id="cuu" data-cu="unit" value="${esc(r.unit)}" placeholder="قطعة"></div>
    <div class="f"><label for="cud">تاريخ الاستلام</label><input id="cud" type="date" data-cu="date" value="${esc(r.date||today())}"></div></div>
    ${empFieldHTML(r)}
+   <div class="grid2"><div class="f"><label for="cuv">القيمة (اختياري)</label><input id="cuv" class="num" inputmode="decimal" data-cu="value" value="${esc(r.value)}" placeholder="0"></div>
+   <div class="f"><label for="cuc">البند</label><select id="cuc" data-cu="cat">${[''].concat(expCats()).map(c=>`<option value="${esc(c)}" ${String(r.cat||'')===c?'selected':''}>${c?esc(c):'بدون بند'}</option>`).join('')}</select></div></div>
    <div class="f"><label for="cur">تاريخ الرجوع (لو رجعت)</label><input id="cur" type="date" data-cu="returned" value="${esc(r.returned)}"></div>
    <div class="f"><label for="cux">ملاحظات</label><textarea id="cux" data-cu="notes" rows="2">${esc(r.notes)}</textarea></div></div>
   ${r.id?`<div class="btns">${r.returned?'':`<button class="btn pri" data-act="cuReturn" data-id="${esc(r.id)}">رجعت النهاردة</button>`}<button class="btn dng" data-act="cuDel" data-id="${esc(r.id)}">حذف العهد</button></div>`:''}
   ${r.id&&r.byName?`<div class="note">سجّلها ${esc(r.byName)}</div>`:''}</div>`;
+}
+
+/* ----- المصروفات ----- */
+let EX={m:today().slice(0,7)};
+let EXC='',EXN='';
+function expRows(m){
+  const rows=[];
+  S.cash.forEach(r=>{
+    if(r.type!=='out')return;
+    if(String(r.date||'').slice(0,7)!==m)return;
+    rows.push({src:'خزينة',cat:String(r.cat||''),amount:toNum(r.amount),date:r.date,desc:String(r.desc||''),by:String(r.byName||''),id:r.id});
+  });
+  S.custody.forEach(r=>{
+    const v=toNum(r.value);if(!v)return;
+    if(String(r.date||'').slice(0,7)!==m)return;
+    rows.push({src:'عهد',cat:String(r.cat||''),amount:v,date:r.date,desc:String(r.name||'')+(toNum(r.qty)>1?' ×'+n(r.qty):''),by:String(r.byName||''),id:r.id});
+  });
+  return rows.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+}
+function expMonth(m){
+  const rows=expRows(m),map={};
+  rows.forEach(r=>{
+    const k=r.cat;
+    if(!map[k])map[k]={cat:k,amount:0,count:0,cz:0,ah:0};
+    map[k].amount+=r.amount;map[k].count++;
+    if(r.src==='عهد')map[k].ah+=r.amount;else map[k].cz+=r.amount;
+  });
+  return {rows:rows,cats:Object.keys(map).map(k=>map[k]).sort((a,b)=>b.amount-a.amount),total:rows.reduce((s,r)=>s+r.amount,0)};
+}
+function expView(){
+  const d=expMonth(EX.m);
+  const line=c=>`<button class="row" data-act="openExpCat" data-id="${esc(c.cat)}">
+    <div class="r1"><b>${esc(c.cat)||'بدون بند'}</b></div>
+    <div class="r3"><span>${dig(c.count)} حركة${(c.cz&&c.ah)?(' · خزينة '+money(c.cz)+' · عهد '+money(c.ah)):(c.ah?' · عهد':' · خزينة')}</span><b>${money(c.amount)}</b></div></button>`;
+  return bar('المصروفات','','',monthLabel(EX.m))+`<div class="stack">
+  <div class="card"><div class="grid2"><button class="btn soft" data-act="exPrev">الشهر السابق</button><button class="btn soft" data-act="exNext">الشهر التالي</button></div>
+   <div style="font-size:28px;font-weight:700;margin-top:12px">${money(d.total)}</div>
+   <div class="note">إجمالي مصروف ${monthLabel(EX.m)} · ${dig(d.rows.length)} حركة من الخزينة والعهد</div></div>
+  <div class="card"><h2>حسب البند</h2>${d.cats.length?d.cats.map(line).join(''):'<div class="note">لا توجد مصروفات في الشهر ده.</div>'}</div>
+  <button class="btn soft" data-act="newExpCat">+ بند جديد</button></div>`;
+}
+function expCatView(){
+  const rows=expRows(EX.m).filter(r=>r.cat===EXC);
+  const tot=rows.reduce((s,r)=>s+r.amount,0);
+  return bar(esc(EXC)||'بدون بند',backBtn('tab','expenses'),monthLabel(EX.m))+`<div class="stack">
+  <div class="card"><h2>${dig(rows.length)} حركة · ${monthLabel(EX.m)}</h2><div style="font-size:24px;font-weight:700">${money(tot)}</div></div>
+  <div class="card">${rows.length?rows.map(r=>`<div class="entry"><div><div>${esc(r.desc)||'—'}</div><div class="d">${fmtDate(r.date)} · ${r.src}${r.by?' · '+esc(r.by):''}</div></div><div style="text-align:end"><div class="amt">${money(r.amount)}</div></div></div>`).join(''):'<div class="note">لا توجد حركات في البند ده.</div>'}</div></div>`;
+}
+function expCatFormView(){
+  return bar('بند جديد',backBtn('tab','expenses'),`<button class="btn pri sm" data-act="exSaveCat">حفظ</button>`)+`<div class="stack">
+  <div class="card"><h2>اسم البند</h2>
+   <div class="f"><label for="exc">البند</label><input id="exc" data-ex="name" value="${esc(EXN)}" placeholder="مثال: صيانة / إيجار / نقل"></div>
+   <div class="note">البنود الحالية: ${expCats().map(c=>esc(c)).join(' · ')||'لا يوجد'}</div></div></div>`;
 }
 
 /* ----- settings ----- */
@@ -1888,17 +1962,24 @@ const acts={
   cf(d){CF.t=d.id;render()},
   caSave(){if(!CA)return;const a=toNum(CA.amount);if(!a){toast('اكتب المبلغ');return}
     if(!CA.date)CA.date=today();
-    const rec={id:CA.id||uid(),date:CA.date,type:CA.type==='out'?'out':'in',amount:a,desc:String(CA.desc||'').trim(),customerId:CA.customerId||'',by:CA.by||FB.uid,byName:CA.byName||meName(),at:CA.at||Date.now()};
+    let cat='';
+    if((CA.type==='out')&&CA.cat){cat=CA.cat==='__new'?addExpCat(CA.newCat):String(CA.cat)}
+    const rec={id:CA.id||uid(),date:CA.date,type:CA.type==='out'?'out':'in',amount:a,desc:String(CA.desc||'').trim(),customerId:CA.customerId||'',cat:(CA.type==='out'?cat:''),by:CA.by||FB.uid,byName:CA.byName||meName(),at:CA.at||Date.now()};
     if(!cashPut(rec))return;CA=null;toast('تم تسجيل الحركة');go('cash')},
   caDel(d,b){confirmTap(b,()=>{cashDel(d.id);CA=null;toast('تم حذف الحركة');go('cash')})},
-  newCustody(){CU={name:'',qty:1,unit:'',emp:'',date:today(),returned:'',notes:''};go('custodyedit')},
+  newCustody(){CU={name:'',qty:1,unit:'',emp:'',date:today(),returned:'',notes:'',value:'',cat:(expCats().indexOf('العدد')>=0?'العدد':'')};go('custodyedit')},
   openCustody(d){const r=S.custody.find(x=>x.id===d.id);if(!r)return;CU=clean(r);go('custodyedit')},
   cuf(d){CUF.t=d.id;render()},
+  exPrev(){EX.m=shiftMonth(EX.m,-1);render()},
+  exNext(){EX.m=shiftMonth(EX.m,1);render()},
+  openExpCat(d){EXC=String(d.id||'');go('expcat')},
+  newExpCat(){EXN='';go('expnewcat')},
+  exSaveCat(){const n=addExpCat(EXN);if(!n){toast('اكتب اسم البند');return}toast('تم إضافة البند '+n);go('expenses')},
   cuv(d){CUF.v=d.id;render()},
   openEmpCustody(d){CUE=String(d.id||'__none');go('custodyemp')},
-  newCustodyFor(){const g=custodyEmpGroups().find(x=>x.key===CUE);CU={name:'',qty:1,unit:'',emp:(g&&CUE!=='__none')?g.name:'',date:today(),returned:'',notes:'',_new:0};go('custodyedit')},
+  newCustodyFor(){const g=custodyEmpGroups().find(x=>x.key===CUE);CU={name:'',qty:1,unit:'',emp:(g&&CUE!=='__none')?g.name:'',date:today(),returned:'',notes:'',value:'',cat:(expCats().indexOf('العدد')>=0?'العدد':''),_new:0};go('custodyedit')},
   cuSave(){if(!CU)return;if(!String(CU.name||'').trim()){toast('اكتب اسم الصنف أو الوصف');return}
-    const rec={id:CU.id||uid(),name:String(CU.name).trim(),qty:toNum(CU.qty)||1,unit:String(CU.unit||''),emp:canonEmp(CU.emp),date:CU.date||today(),returned:CU.returned||'',notes:String(CU.notes||''),by:CU.by||FB.uid,byName:CU.byName||meName(),at:CU.at||Date.now()};
+    const rec={id:CU.id||uid(),name:String(CU.name).trim(),qty:toNum(CU.qty)||1,unit:String(CU.unit||''),emp:canonEmp(CU.emp),date:CU.date||today(),returned:CU.returned||'',notes:String(CU.notes||''),value:toNum(CU.value),cat:String(CU.cat||''),by:CU.by||FB.uid,byName:CU.byName||meName(),at:CU.at||Date.now()};
     if(!custodyPut(rec))return;CU=null;toast('تم حفظ العهد');go('custody')},
   cuReturn(d,b){confirmTap(b,()=>{if(!CU)return;CU.returned=today();acts.cuSave()})},
   cuDel(d,b){confirmTap(b,()=>{custodyDel(d.id);CU=null;toast('تم حذف العهد');go('custody')})},
@@ -1913,6 +1994,7 @@ document.addEventListener('input',e=>{
   if(t.id==='csearch'){F.cq=t.value;customersList();return}
   if(t.dataset.i!=null){const it=D.items[+t.dataset.i];it[t.dataset.k]=t.value;recalc();return}
   if(t.id==='ssearch'){WHF.q=t.value;stockList();return}
+  if(t.dataset.ex){EXN=t.value;return}
   if(t.dataset.ca){CA=CA||{};CA[t.dataset.ca]=t.value;return}
   if(t.dataset.cu){CU=CU||{};CU[t.dataset.cu]=t.value;return}
   if(t.dataset.it){IT[t.dataset.it]=t.value;return}
@@ -1942,6 +2024,7 @@ document.addEventListener('change',e=>{
   if(t.id==='logu'){LOGF.u=t.value;render();return}
   if(t.dataset.ca){CA=CA||{};CA[t.dataset.ca]=t.value;return}
   if(t.dataset.cu2){CU=CU||{};if(t.value==='__new'){CU._new=1;CU.emp=''}else{CU._new=0;CU.emp=t.value}render();return}
+  if(t.dataset.ca2){CA=CA||{};CA[t.dataset.ca2]=t.value;render();return}
   if(t.dataset.cu){CU=CU||{};CU[t.dataset.cu]=t.value;return}
   if(t.id==='icat'){IT.cat=t.value;render();return}
 });
