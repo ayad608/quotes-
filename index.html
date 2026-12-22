@@ -1107,7 +1107,7 @@ function cashView(){
    <div class="tiles" style="margin-top:10px"><div class="tile"><span>وارد</span><b>${money(b.inn)}</b></div><div class="tile"><span>منصرف</span><b>${money(b.outn)}</b></div></div></div>
   <div class="tabs">${[['','الكل'],['in','وارد'],['out','منصرف']].map(([k,l])=>`<button data-act="cf" data-id="${k}" class="${CF.t===k?'on':''}">${l}</button>`).join('')}</div>
   <div class="card"><h2>الحركات</h2><div id="calist">${cashRowsHTML()}</div></div>
-  <button class="btn soft" data-act="tab" data-id="expenses">تقرير المصروفات الشهري ›</button></div>
+  ${canSee('expenses')?`<button class="btn soft" data-act="tab" data-id="expenses">تقرير المصروفات الشهري ›</button>`:''}</div>
   <button class="fab" data-act="newCash">+ حركة جديدة</button>`;
 }
 function cashFormView(){
@@ -1290,7 +1290,9 @@ function usersCard(){
          <div class="btns"><button class="btn sm soft" data-act="permAll" data-id="${esc(u.uid)}">كل الأقسام</button><button class="btn sm soft" data-act="permNone" data-id="${esc(u.uid)}">بدون أقسام</button></div>`}
      </div>`;
    }).join(''):'<div class="note">مفيش مستخدمين للقراءة دلوقتي.</div>'}
-   <div class="note">الصلاحيات دي بتخفي الأقسام عن الموظف جوه البرنامج. الحساب نفسه بيتعمل من Firebase Console: Authentication ← Add user، وبعدها Firestore ← users ← مستند بنفس الـ UID فيه name و role = editor و active = true. بعدها هتلاقيه هنا وتحدد له أقسامه.</div></div>`;
+   <div class="note">الصلاحيات دي بتخفي الأقسام عن الموظف جوه البرنامج، ومش بتمنع حد فاهم إنه يفتح البيانات بطريقة تانية.</div>
+   <div class="note">إضافة موظف جديد بتتعمل من Firebase Console، وبعدها يظهر هنا وتحدد له أقسامه:</div>
+   <div class="note">١. من Authentication اعمل Add user بالبريد والباسورد بتاعه.<br>٢. من Firestore افتح users واعمل مستند جديد بنفس الـ UID بتاعه.<br>٣. في المستند حط name و role = editor و active = true.</div></div>`;
 }
 function settingsView(){
   const s=S.settings;

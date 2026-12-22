@@ -1,4 +1,4 @@
-const C='quotes-v20';
+const C='quotes-v21';
 const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./vendor/firebase-app.js','./vendor/firebase-auth.js','./vendor/firebase-firestore.js'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(CORE).catch(()=>{})))});
 self.addEventListener('activate',e=>e.waitUntil(
