@@ -313,6 +313,29 @@ function dig(s){return S.settings.arabicDigits?String(s).replace(/\d/g,d=>AR[d])
 const n=x=>dig((Math.round((+x||0)*100)/100).toLocaleString('en-US',{maximumFractionDigits:2}));
 const money=x=>n(x)+(S.settings.currency?' '+S.settings.currency:'');
 const fmtDate=iso=>{if(!iso)return '';const p=iso.split('-');return dig(+p[2]+'/'+(+p[1])+'/'+p[0])};
+/* تاريخ بالكتابة يوم/شهر/سنة — نفس ترتيب اليوم في البرنامج كله، ومش معتمد على لغة الموبايل */
+const isoToDMY=iso=>{const p=String(iso||'').split('-');return p.length===3&&p[0].length===4?(String(+p[2]).padStart(2,'0')+'/'+String(+p[1]).padStart(2,'0')+'/'+p[0]):''};
+function parseDMY(v){
+  const s=String(v||'').replace(/[٠-٩]/g,d=>AR.indexOf(d)).replace(/\D/g,'/').replace(/\/+$/,'');
+  const m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if(!m)return '';
+  const d=+m[1],mo=+m[2],y=+m[3];
+  if(mo<1||mo>12||d<1||d>31||y<1900||y>2200)return '';
+  const dt=new Date(y,mo-1,d);
+  if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d)return '';
+  return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+const dmyDigits=s=>S.settings.arabicDigits?String(s).replace(/\d/g,d=>AR[d]):String(s);
+function dmyMask(t){
+  const raw=String(t.value||'').replace(/[٠-٩]/g,d=>AR.indexOf(d)).replace(/\D/g,'').slice(0,8);
+  let out=raw;
+  if(raw.length>4)out=raw.slice(0,2)+'/'+raw.slice(2,4)+'/'+raw.slice(4);
+  else if(raw.length>2)out=raw.slice(0,2)+'/'+raw.slice(2);
+  const shown=dmyDigits(out);
+  if(shown!==t.value)t.value=shown;
+  return parseDMY(out);
+}
+const dmyField=(id,attr,key,iso,cls)=>`<input id="${id}" class="${cls||''}" inputmode="numeric" autocomplete="off" placeholder="يوم/شهر/سنة" data-${attr}="${key}" data-date="1" value="${dmyDigits(isoToDMY(iso))}">`;
 const lines=t=>String(t||'').split('\n').map(x=>x.trim()).filter(Boolean);
 const br=s=>esc(s).replace(/\n/g,'<br>');
 function toast(m,ms){const el=$('#toastmsg');el.textContent=m;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),ms||2400)}
@@ -1257,9 +1280,20 @@ function quotesView(){
   <button class="fab" data-act="newQuote">+ عرض جديد</button>`;
 }
 function quotesList(){
-  if(!window.__dueToast){window.__dueToast=1;const d7=dueList(7);
-    if(d7.length){const late=d7.filter(v=>daysUntil(v.dueDate)<0).length;
-      setTimeout(()=>toast(late?'عندك '+dig(late)+' زيارة صيانة متأخرة':'عندك '+dig(d7.length)+' زيارة صيانة خلال الأسبوع'),900)}}
+  if(!window.__dueToast){window.__dueToast=1;
+    let tries=0;
+    const dueToastTick=()=>{
+      const d7=dueList(7);
+      if(d7.length){
+        const late=d7.filter(v=>daysUntil(v.dueDate)<0).length;
+        const msg=late===0?('عندك '+dig(d7.length)+' زيارة صيانة خلال الأسبوع')
+          :(late===d7.length?('عندك '+dig(late)+' زيارة صيانة متأخرة')
+          :('عندك '+dig(d7.length)+' زيارة صيانة مستحقة — منها '+dig(late)+' متأخرة'));
+        toast(msg);return;
+      }
+      if(++tries<8)setTimeout(dueToastTick,700);
+    };
+    setTimeout(dueToastTick,900)}
   const q=F.q.trim().toLowerCase().replace(/[٠-٩]/g,d=>AR.indexOf(d));
   const list=S.quotes.filter(x=>(!F.st||x.status===F.st)&&(!q||(x.customerName||'').toLowerCase().includes(q)||String(x.no).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.no-a.no);
   $('#qlist').innerHTML=list.length?list.map(x=>`<button class="row" data-act="openQuote" data-id="${x.id}">
@@ -2516,9 +2550,11 @@ function contractRow(c){
 function dueBanner(){
   const due=dueList(7);if(!due.length)return '';
   const late=due.filter(v=>daysUntil(v.dueDate)<0).length;
+  const week=due.length-late;
   const c=conOf(due[0].contractId);
+  const chipTxt=late===0?dig(due.length)+' خلال الأسبوع':(week?dig(late)+' متأخرة · '+dig(week)+' خلال الأسبوع':dig(late)+' متأخرة');
   return `<button class="card" data-act="tab" data-id="contracts" style="text-align:start;width:100%;border:1px solid ${late?'var(--bad)':'var(--line)'}">
-   <div class="r1"><b>زيارات صيانة مستحقة</b><span class="chip ${late?'owe':'ok'}">${late?dig(late)+' متأخرة':dig(due.length)+' خلال الأسبوع'}</span></div>
+   <div class="r1"><b>زيارات صيانة مستحقة</b><span class="chip ${late?'owe':'ok'}">${chipTxt}</span></div>
    <div class="r2">أقرب زيارة: ${esc(c?c.customerName:'')} · ${fmtDate(due[0].dueDate)}</div></button>`;
 }
 function contractsView(){
@@ -2549,8 +2585,8 @@ function contractView(){
     <div class="f"><label for="cocv">اللي بيشمله العقد</label><textarea id="cocv" data-co="covers" rows="3" placeholder="مثال: صيانة دورية لعدد ٤ وحدات، تنظيف فلاتر، فحص غاز وتكييف، أولوية في الطوارئ">${esc(c.covers)}</textarea></div>
     <div class="grid2"><div class="f"><label for="cop">قيمة العقد</label><input id="cop" class="num" inputmode="decimal" data-co="price" value="${esc(c.price)}"></div>
     <div class="f"><label for="copd">الدورية</label><select id="copd" data-co="period">${PERIODS.map(([k,l])=>`<option value="${k}"${c.period===k?' selected':''}>${l}</option>`).join('')}</select></div></div>
-    <div class="grid2"><div class="f"><label for="cos">من تاريخ</label><input id="cos" type="date" data-co="startDate" value="${c.startDate}"></div>
-    <div class="f"><label for="coe">إلى تاريخ</label><input id="coe" type="date" data-co="endDate" value="${c.endDate}"></div></div>
+    <div class="grid2"><div class="f"><label for="cos">من تاريخ</label>${dmyField('cos','co','startDate',''+c.startDate)}</div>
+    <div class="f"><label for="coe">إلى تاريخ</label>${dmyField('coe','co','endDate',''+c.endDate)}</div></div>
     <div class="f"><label for="cotc">الفني المسؤول</label><select id="cotc" data-co="techName">${techOpts}</select></div>
     <div class="f"><label for="con2">ملاحظات</label><textarea id="con2" data-co="notes" rows="2">${esc(c.notes)}</textarea></div>
     <div class="note">الزيارات بتتولد لوحدها من الدورية وتواريخ العقد، وبتظهر في «زيارات مستحقة» قبل ميعادها بأسبوع.</div></div>
@@ -2583,14 +2619,14 @@ function visitView(){
   }
   return bar('زيارة صيانة',backBtn('openCon',v.contractId))+`<div class="stack">${info}
    <div class="card"><h2>سجّل الزيارة</h2>
-    <div class="grid2"><div class="f"><label for="vdd">تاريخ الزيارة</label><input id="vdd" type="date" data-vi="doneDate" value="${v.doneDate||today()}"></div>
+    <div class="grid2"><div class="f"><label for="vdd">تاريخ الزيارة</label>${dmyField('vdd','vi','doneDate',v.doneDate||today())}</div>
     <div class="f"><label for="vth">عدد الساعات</label><input id="vth" class="num" inputmode="decimal" data-vi="hours" value="${v.hours?esc(v.hours):''}"></div></div>
     <div class="f"><label for="vtec">الفني</label><select id="vtec" data-vi="techName">${techOpts}</select></div>
     <div class="f"><label for="vwo">اللي اتعمل في الزيارة</label><textarea id="vwo" data-vi="work" rows="3" placeholder="تنظيف فلاتر، فحص غاز، تغيير كونتاكتور...">${esc(v.work)}</textarea></div>
     <div class="f"><label for="vpa">قطع مستخدمة</label><input id="vpa" data-vi="parts" value="${esc(v.parts)}" placeholder="اختياري — اكتب اللي اتغير"></div>
     <button class="btn pri" data-act="visSave">تمت الزيارة</button></div>
    <div class="card"><h2>تأجيل</h2>
-    <div class="f"><label for="vpd">الميعاد الجديد</label><input id="vpd" type="date" data-vi="postpone" value="${v.dueDate}"></div>
+    <div class="f"><label for="vpd">الميعاد الجديد</label>${dmyField('vpd','vi','postpone',v.dueDate)}</div>
     <div class="f"><label for="vpn">السبب</label><input id="vpn" data-vi="note" value="${esc(v.note)}" placeholder="العميل طلب التأجيل"></div>
     <button class="btn" data-act="visPostpone">تأجيل الزيارة</button></div></div>`;
 }
@@ -2919,7 +2955,9 @@ const acts={
   conSave(){if(!CON.customerId){toast('اختر العميل الأول');return}
     const cu=S.customers.find(x=>x.id===CON.customerId);if(cu)CON.customerName=cu.name;
     if(!String(CON.title||'').trim()){toast('اكتب نوع العقد');return}
-    if(!CON.endDate||String(CON.endDate)<=String(CON.startDate)){toast('تاريخ النهاية لازم يكون بعد تاريخ البداية');return}
+    if(!CON.startDate){toast('اكتب تاريخ البداية بصيغة يوم/شهر/سنة');return}
+    if(!CON.endDate){toast('اكتب تاريخ النهاية بصيغة يوم/شهر/سنة');return}
+    if(String(CON.endDate)<=String(CON.startDate)){toast('تاريخ النهاية لازم يكون بعد تاريخ البداية');return}
     const o=clean(CON);delete o.isNew;o.active=CON.active!==false;
     if(!conPut(o))return;
     const cnt=genVisits(o);
@@ -2929,10 +2967,13 @@ const acts={
   conRenew(){const c=clean(CON);const nd={...c,id:uid(),startDate:addMonthsISO(c.endDate,1),endDate:addMonthsISO(addMonthsISO(c.endDate,1),12),active:true};
     if(!conPut(nd))return;genVisits(nd);CON=clean(conOf(nd.id));CON.isNew=false;toast('تم تجديد العقد سنة جديدة');render()},
   conDel(d,b){confirmTap(b,()=>{conDel(CON.id);toast('تم حذف العقد وزياراته');CON=null;go('contracts')})},
-  openVisit(d){const v=S.visits.find(x=>x.id===d.id);if(!v)return;VIS=clean(v);go('visit')},
+  openVisit(d){const v=S.visits.find(x=>x.id===d.id);if(!v)return;VIS=clean(v);if(!VIS.doneDate)VIS.doneDate=today();if(!VIS.postpone)VIS.postpone=VIS.dueDate;go('visit')},
   visSave(){const v=clean(VIS);
     if(!String(v.work||'').trim()){toast('اكتب اللي اتعمل في الزيارة');return}
-    v.status='done';v.doneDate=v.doneDate||today();v.techName=v.techName||meName();
+    const ddf=$('#vdd');
+    if(ddf&&String(ddf.value||'').trim()&&!parseDMY(ddf.value)){toast('تاريخ الزيارة مش مفهوم — اكتبه يوم/شهر/سنة');return}
+    if(!v.doneDate)v.doneDate=today();
+    v.status='done';v.techName=v.techName||meName();
     if(!visPut(v))return;
     toast('تم تسجيل الزيارة');CON=clean(conOf(v.contractId)||{});CON.isNew=false;
     if(CON.id)go('contract');else go('contracts')},
@@ -3104,8 +3145,8 @@ document.addEventListener('input',e=>{
   if(t.dataset.sp2){if(SUP)SUP[t.dataset.sp2]=t.value;return}
   if(t.dataset.pay){if(PAY)PAY[t.dataset.pay]=t.value;return}
   if(t.dataset.pu){if(PUR)PUR[t.dataset.pu]=t.value;return}
-  if(t.dataset.co){if(CON)CON[t.dataset.co]=t.value;return}
-  if(t.dataset.vi){if(VIS)VIS[t.dataset.vi]=t.value;return}
+  if(t.dataset.co){if(t.dataset.date){const iso=dmyMask(t);if(CON)CON[t.dataset.co]=iso;t.classList.toggle('bad',!iso&&t.value.length>=8);return}if(CON)CON[t.dataset.co]=t.value;return}
+  if(t.dataset.vi){if(t.dataset.date){const iso=dmyMask(t);if(VIS)VIS[t.dataset.vi]=iso;t.classList.toggle('bad',!iso&&t.value.length>=8);return}if(VIS)VIS[t.dataset.vi]=t.value;return}
   if(t.dataset.pi!=null){const i=+t.dataset.pi,it=PUR&&PUR.items[i];if(it)it[t.dataset.k]=t.value;return}
   if(t.dataset.ss){SST[t.dataset.ss]=t.value;refreshSupStmt();return}
   if(t.dataset.ex){EXN=t.value;return}
@@ -3141,8 +3182,8 @@ document.addEventListener('change',e=>{
   if(t.dataset.ca2){CA=CA||{};CA[t.dataset.ca2]=t.value;render();return}
   if(t.dataset.cu){CU=CU||{};CU[t.dataset.cu]=t.value;return}
   if(t.dataset.pu){if(PUR)PUR[t.dataset.pu]=t.value;return}
-  if(t.dataset.co){if(CON)CON[t.dataset.co]=t.value;return}
-  if(t.dataset.vi){if(VIS)VIS[t.dataset.vi]=t.value;return}
+  if(t.dataset.co){if(t.dataset.date){const iso=dmyMask(t);if(CON)CON[t.dataset.co]=iso;t.classList.toggle('bad',!iso&&t.value.length>=8);return}if(CON)CON[t.dataset.co]=t.value;return}
+  if(t.dataset.vi){if(t.dataset.date){const iso=dmyMask(t);if(VIS)VIS[t.dataset.vi]=iso;t.classList.toggle('bad',!iso&&t.value.length>=8);return}if(VIS)VIS[t.dataset.vi]=t.value;return}
   if(t.dataset.pi!=null){const i=+t.dataset.pi,it=PUR&&PUR.items[i];if(it){it[t.dataset.k]=t.value;render()};return}
   if(t.dataset.i!=null&&t.dataset.k==='itemId'){const i=+t.dataset.i,it=D.items[i];if(it){it.itemId=t.value;const src=it.itemId?itemById(it.itemId):null;if(src){if(!String(it.desc||'').trim())it.desc=[src.name,specLine(src)].filter(Boolean).join('\n');if(!toNum(it.price))it.price=src.price}}render();return}
   if(t.dataset.ss){SST[t.dataset.ss]=t.value;refreshSupStmt();return}
