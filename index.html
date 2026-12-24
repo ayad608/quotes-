@@ -138,6 +138,13 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid v
 .lbl .b{height:10mm;margin:.4mm 0}
 .lbl .b svg{width:100%;height:100%;display:block}
 .lbl .cd{font-size:8pt;color:#3b505c;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* ---- توقيع المستخدم ---- */
+.sigpad{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.sigpad canvas{width:100%;height:200px;display:block;touch-action:none;cursor:crosshair}
+.sigprev{display:block;max-width:100%;background:#fff;border-radius:8px;padding:6px;margin:6px 0}
+.sigmini{height:26px;width:auto;vertical-align:middle;background:#fff;border-radius:4px;padding:1px 3px;margin-inline-start:6px}
+.urow{border-bottom:1px solid var(--line);padding:12px 0}
+.urow:last-of-type{border-bottom:0}
 @media print{.lblpage{page-break-after:always}.lblpage:last-of-type{page-break-after:auto}}
 .doc .d-meta{display:flex;gap:36px;margin-bottom:10px;color:#3b505c}
 .doc .d-meta b{color:#14232c;font-variant-numeric:tabular-nums}
@@ -351,6 +358,7 @@ async function initStore(){
     catch(e){AUTH={state:'denied',err:(e&&e.message==='inactive')?'الحساب موقوف':'الحساب مش مضاف في البرنامج',busy:false};render();return}
     try{const pd=await FB.api.getDoc(FB.api.doc(FB.db,'meta','perm_'+u.uid));if(pd.exists()){const v=pd.data()||{};PERM[u.uid]={sections:Array.isArray(v.sections)?v.sections:null}}}catch(e){}
     AUTH={state:'ready',err:'',busy:false,slow:0};
+    try{await loadRoster();await loadSigs()}catch(e){}
     try{
       const L=LOCAL_SNAP,key='quotes-migrated-'+FIREBASE_CONFIG.projectId;
       if(L&&(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length)&&localStorage.getItem(key)!=='done')MIG={on:true,done:0,total:0,failed:0,err:''};
@@ -409,9 +417,16 @@ function meFromData(uid,v){
     raw:dump,active:v.active};
 }
 async function loadMe(uid){
-  const d=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));
-  if(!d.exists())throw new Error('nomember');
-  const v=d.data()||{};
+  let v=null;
+  try{const d=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));if(d.exists())v=d.data()||{}}catch(e){}
+  if(!v){
+    /* الموظفين اللي بيتعملوا من جوه التطبيق مالهمش مستند في users.
+       الدور هنا editor دايمًا: المالك بس اللي بييجي من users عشان محدش يرقّي نفسه. */
+    const idx=await getMeta('users_index');
+    const row=idx&&Array.isArray(idx.list)?idx.list.find(x=>x&&x.uid===uid):null;
+    if(row)v={name:row.name||'',role:'editor',active:row.active!==false};
+  }
+  if(!v)throw new Error('nomember');
   if(v.active===false)throw new Error('inactive');
   FB.me=meFromData(uid,v);
 }
@@ -772,7 +787,7 @@ function logView(){
     const it=itemById(m.itemId),w=S.warehouses.find(x=>x.id===m.whId);
     return `<div class="mv"><div><div>${MVT[m.type]||m.type} · ${esc(it?it.name:'صنف محذوف')}</div>
       <div class="d">${fmtDate(m.date)} · ${esc(w?w.name:'')}${m.note?' · '+esc(m.note):''}</div>
-      <div class="d">بواسطة ${esc(m.byName||'غير مسجل')}</div></div>
+      <div class="d">بواسطة ${esc(m.byName||'غير مسجل')} ${sigImg(m.by)}</div></div>
       <div class="amt ${m.type==='out'?'out':'in'}">${m.type==='out'?'−':'+'}${n(m.qty)}</div></div>`}).join('')
     :'<div class="note">لا توجد حركات مسجلة.</div>';
   return bar('حركة المخزن',backBtn('tab','stock'),'',dig(all.length)+' حركة')+`<div class="stack">
@@ -962,7 +977,7 @@ const SECTIONS=[['quotes','عروض'],['stock','مخازن'],['cash','خزينة
 const V2S={quotes:'quotes',quote:'quotes',stock:'stock',wh:'stock',item:'stock',log:'stock',
   cash:'cash',cashnew:'cash',custody:'custody',custodyemp:'custody',custodyedit:'custody',
   expenses:'expenses',expcat:'expenses',expnewcat:'expenses',
-  customers:'customers',customer:'customers',statement:'customers',settings:'settings',scan:'stock',labels:'stock'};
+  customers:'customers',customer:'customers',statement:'customers',settings:'settings',scan:'stock',labels:'stock',newuser:'settings',sigpad:'settings'};
 const PERM={};
 function allSections(){return SECTIONS.map(x=>x[0])}
 function permOf(uid){
@@ -982,6 +997,59 @@ function savePerm(uid,secs){
   if(localOnly())return true;
   cloudSet('meta',{id:'perm_'+uid,sections:list,by:FB.uid,at:Date.now()});
   return true;
+}
+/* ============ المستخدمون والتوقيعات ============ */
+let ROSTER=null,NU=null;
+const SIGS={};
+const SIGPAD={dirty:false};
+function roster(){
+  const r=Array.isArray(ROSTER)?ROSTER:(S.users||[]).map(u=>({uid:u.uid,name:u.name,email:u.email,role:u.role,active:u.active!==false}));
+  return r.filter(x=>x&&x.uid);
+}
+async function getMeta(id){
+  try{const d=await FB.api.getDoc(FB.api.doc(FB.db,'meta',id));return d.exists()?(d.data()||null):null}catch(e){return null}
+}
+async function loadRoster(){
+  const v=await getMeta('users_index');
+  if(v&&Array.isArray(v.list))ROSTER=v.list;
+  else if(isOwner()){
+    ROSTER=(S.users||[]).map(u=>({uid:u.uid,name:u.name||'',email:u.email||'',role:u.role==='owner'?'owner':'editor',active:u.active!==false}));
+    if(ROSTER.length)await saveRoster();
+  }else ROSTER=[];
+  return ROSTER;
+}
+async function saveRoster(){
+  const list=(ROSTER||[]).map(u=>({uid:u.uid,name:String(u.name||''),email:String(u.email||''),role:u.role==='owner'?'owner':'editor',active:u.active!==false,at:u.at||Date.now()}));
+  return cloudSet('meta',{id:'users_index',list,by:FB.uid,at:Date.now()});
+}
+async function loadSigs(){
+  await Promise.all(roster().map(async u=>{
+    if(SIGS[u.uid])return;
+    const v=await getMeta('sig_'+u.uid);
+    if(v&&v.png)SIGS[u.uid]=String(v.png);
+  }));
+}
+function sigImg(uid){const s=SIGS[uid];return s?`<img class="sigmini" src="${s}" alt="توقيع">`:''}
+function authErrText(j){
+  const m=String((j&&j.error&&j.error.message)||'');
+  if(m.indexOf('EMAIL_EXISTS')>=0)return 'البريد ده مسجل قبل كده';
+  if(m.indexOf('INVALID_EMAIL')>=0)return 'البريد مش صحيح';
+  if(m.indexOf('WEAK_PASSWORD')>=0)return 'كلمة السر قصيرة، ٦ حروف على الأقل';
+  if(m.indexOf('OPERATION_NOT_ALLOWED')>=0)return 'تسجيل الدخول بالبريد مقفول في إعدادات فايربيز';
+  if(m.indexOf('MISSING_PASSWORD')>=0)return 'اكتب كلمة السر';
+  if(m.indexOf('TOO_MANY_ATTEMPTS')>=0)return 'محاولات كتير، استنى شوية';
+  return m||'تعذر إنشاء الحساب';
+}
+/* إنشاء حساب موظف من جوه التطبيق: نفس خدمة تسجيل الدخول، مجاناً، ومن غير ما يخرج المالك من حسابه */
+async function createAuthUser(email,password){
+  const key=(typeof FIREBASE_CONFIG!=='undefined'&&FIREBASE_CONFIG.apiKey)||'';
+  if(!key)throw new Error('مفيش مفتاح فايربيز');
+  const res=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key='+encodeURIComponent(key),{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email,password,returnSecureToken:true})});
+  const j=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(authErrText(j));
+  return j.localId;
 }
 const ICON={
   quotes:'<svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/></svg>',
@@ -1008,6 +1076,7 @@ function render(){
     else if(v==='customer')h=customerView();else if(v==='statement')h=statementView();
     else if(v==='stock')h=stockView();else if(v==='wh')h=whView();else if(v==='item')h=itemView();else if(v==='log')h=logView();
     else if(v==='scan')h=scanView();else if(v==='labels')h=labelsView();
+    else if(v==='newuser')h=newUserView();else if(v==='sigpad')h=sigPadView();
     else if(v==='cash')h=cashView();else if(v==='cashnew')h=cashFormView();
     else if(v==='expenses')h=expView();else if(v==='expcat')h=expCatView();else if(v==='expnewcat')h=expCatFormView();
     else if(v==='custody')h=custodyView();else if(v==='custodyemp')h=custodyEmpView();else if(v==='custodyedit')h=custodyFormView();
@@ -1017,6 +1086,7 @@ function render(){
     if(v==='wh'||v==='item')hydratePhotos($('#app'));
     if(v==='scan')scanAfter();
     if(v==='labels')labelsAfter();
+    if(v==='sigpad')sigAfter();
     if(v==='quote'){refreshPreview()}
     if(v==='statement')refreshStmt();
   }catch(e){console.error(e);toast('تعذر عرض هذه الصفحة. ارجع للقائمة وحاول مرة أخرى.')}
@@ -1361,30 +1431,76 @@ function accountView(){
    <div class="spec"><span>الاتصال</span><b>${FB.offline?'غير متصل':'متصل'}</b></div>
    <div class="spec"><span>الأقسام المسموحة</span><b>${secs.length?esc(secs.join(' · ')):'لا شيء'}</b></div>
    <div class="note">لو محتاج قسم تاني، كلّم المسؤول عن البرنامج.</div>
-   <button class="btn" data-act="doLogout">تسجيل الخروج</button></div></div>`;
+   <button class="btn" data-act="doLogout">تسجيل الخروج</button></div>
+   ${sigCard()}</div>`;
 }
 function usersCard(){
-  const list=(S.users||[]).slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
-  return `<div class="card"><h2>المستخدمون والصلاحيات</h2>
-   ${list.length?list.map(u=>{
-     const mine=u.uid===FB.uid, secs=permOf(u.uid);
-     return `<div style="border-bottom:1px solid var(--line);padding:10px 0">
-      <div class="r1"><b>${esc(u.name||u.email||u.uid)}</b>${mine?'<span class="chip">أنت</span>':''}${u.active===false?'<span class="chip owe">موقوف</span>':''}</div>
+  const list=roster().slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
+  const rows=list.map(u=>{
+    const mine=u.uid===FB.uid,secs=permOf(u.uid),off=u.active===false,own=u.role==='owner';
+    return `<div class="urow">
+      <div class="r1"><b>${esc(u.name||u.email||u.uid)}</b>${mine?'<span class="chip">أنت</span>':''}${own?'<span class="chip">مالك</span>':''}${off?'<span class="chip owe">موقوف</span>':''}${SIGS[u.uid]?'':'<span class="chip">مفيش توقيع</span>'}</div>
       <div class="note" dir="ltr" style="text-align:left">${esc(u.email||u.uid)}</div>
-      ${mine?'<div class="note">المالك بيشوف كل الأقسام.</div>':
-        `<div class="tabs" style="flex-wrap:wrap">${SECTIONS.map(([k,l])=>`<button data-act="permToggle" data-id="${esc(u.uid)}" data-sec="${k}" class="${secs.indexOf(k)>=0?'on':''}">${l}</button>`).join('')}</div>
-         <div class="btns"><button class="btn sm soft" data-act="permAll" data-id="${esc(u.uid)}">كل الأقسام</button><button class="btn sm soft" data-act="permNone" data-id="${esc(u.uid)}">بدون أقسام</button></div>`}
-     </div>`;
-   }).join(''):'<div class="note">مفيش مستخدمين للقراءة دلوقتي.</div>'}
+      ${(mine||own)?'<div class="note">المالك بيشوف كل الأقسام.</div>':`
+      <div class="tabs" style="flex-wrap:wrap">${SECTIONS.map(([k,l])=>`<button data-act="permToggle" data-id="${esc(u.uid)}" data-sec="${k}" class="${secs.indexOf(k)>=0?'on':''}">${l}</button>`).join('')}</div>
+      <div class="btns"><button class="btn sm soft" data-act="permAll" data-id="${esc(u.uid)}">كل الأقسام</button><button class="btn sm soft" data-act="permNone" data-id="${esc(u.uid)}">بدون أقسام</button></div>`}
+      ${(mine||own)?'':`<div class="btns">
+        <button class="btn sm" data-act="userToggle" data-id="${esc(u.uid)}">${off?'تشغيل الحساب':'إيقاف الحساب'}</button>
+        <button class="btn sm soft" data-act="userReset" data-id="${esc(u.uid)}">إرسال رابط كلمة السر</button>
+        <button class="btn sm dng" data-act="userRemove" data-id="${esc(u.uid)}">مسح من البرنامج</button></div>`}
+    </div>`}).join('');
+  return `<div class="card"><h2>المستخدمون والصلاحيات</h2>
+   ${rows||'<div class="note">مفيش مستخدمين للقراءة دلوقتي.</div>'}
    <div class="note">الصلاحيات دي بتخفي الأقسام عن الموظف جوه البرنامج، ومش بتمنع حد فاهم إنه يفتح البيانات بطريقة تانية.</div>
-   <div class="note">إضافة موظف جديد بتتعمل من Firebase Console، وبعدها يظهر هنا وتحدد له أقسامه:</div>
-   <div class="note">١. من Authentication اعمل Add user بالبريد والباسورد بتاعه.<br>٢. من Firestore افتح users واعمل مستند جديد بنفس الـ UID بتاعه.<br>٣. في المستند حط name و role = editor و active = true.</div></div>`;
+   <div class="btns"><button class="btn pri" data-act="goNewUser">+ موظف جديد</button></div></div>`;
+}
+function sigCard(){
+  const s=SIGS[FB.uid];
+  return `<div class="card"><h2>توقيعي</h2>
+   ${s?`<img class="sigprev" src="${s}" alt="توقيعي">`:'<div class="note">لسه مسجلتش توقيعك. توقيعك بيظهر على كل حركة بتسجلها في البرنامج.</div>'}
+   <div class="btns"><button class="btn" data-act="openSig">${s?'تغيير التوقيع':'تسجيل التوقيع'}</button></div></div>`;
+}
+function sigPadView(){
+  return bar('توقيعي',backBtn('tab','settings'),`<button class="btn pri sm" data-act="sigSave">حفظ</button>`)+`<div class="stack">
+   <div class="card"><h2>ارسم توقيعك</h2>
+    <div class="sigpad"><canvas id="sigcv"></canvas></div>
+    <div class="btns"><button class="btn" data-act="sigClear">مسح</button><button class="btn soft" data-act="sigCancel">إلغاء</button></div>
+    <div class="note">ارسم بإصبعك جوه المربع. التوقيع بيتحفظ مرة واحدة، وبيظهر جنب اسمك على كل حركة بتسجلها.</div></div></div>`;
+}
+function newUserView(){
+  return bar('موظف جديد',backBtn('tab','settings'),`<button class="btn pri sm" data-act="userCreate">إنشاء</button>`)+`<div class="stack">
+   <div class="card"><h2>بيانات الموظف</h2>
+    <div class="f"><label for="nun">الاسم</label><input id="nun" data-nu="name" value="${esc(NU.name)}" placeholder="مثال: محمد سيد"></div>
+    <div class="f"><label for="nue">البريد الإلكتروني</label><input id="nue" dir="ltr" inputmode="email" autocomplete="off" data-nu="email" value="${esc(NU.email)}" placeholder="name@example.com"></div>
+    <div class="f"><label for="nup">كلمة السر</label><input id="nup" dir="ltr" autocomplete="new-password" data-nu="password" value="${esc(NU.password)}" placeholder="٦ حروف على الأقل"></div>
+    <div class="note">الموظف بيدخل بالبريد وكلمة السر دي من شاشة تسجيل الدخول. تقدر توقف حسابه أو تغيّر أقسامه في أي وقت.</div></div>
+   <div class="card"><h2>الأقسام المسموحة</h2>
+    <div class="tabs" style="flex-wrap:wrap">${SECTIONS.map(([k,l])=>`<button data-act="nuSec" data-id="${k}" class="${NU.sections.indexOf(k)>=0?'on':''}">${l}</button>`).join('')}</div>
+    <div class="note">الأقسام اللي مش مختارة بتختفي من تحت عند الموظف.</div></div>
+   <button class="btn pri" data-act="userCreate">${NU.busy?'جاري الإنشاء…':'إنشاء الحساب'}</button></div>`;
+}
+function sigAfter(){
+  const cv=$('#sigcv');if(!cv)return;
+  const W=640,H=220,dpr=Math.min(2,window.devicePixelRatio||1);
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+  const cx=cv.getContext('2d');cx.setTransform(dpr,0,0,dpr,0,0);
+  cx.fillStyle='#fff';cx.fillRect(0,0,W,H);
+  cx.strokeStyle='#14232c';cx.lineWidth=2.6;cx.lineCap='round';cx.lineJoin='round';
+  SIGPAD.dirty=false;SIGPAD.cx=cx;SIGPAD.W=W;SIGPAD.H=H;
+  let down=false,lx=0,ly=0;
+  const pos=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)*(W/r.width),y:(e.clientY-r.top)*(H/r.height)}};
+  cv.onpointerdown=e=>{e.preventDefault();down=true;const p=pos(e);lx=p.x;ly=p.y;cx.beginPath();cx.arc(lx,ly,1.2,0,7);cx.fillStyle='#14232c';cx.fill();cx.beginPath();cx.moveTo(lx,ly);try{cv.setPointerCapture(e.pointerId)}catch(err){}};
+  cv.onpointermove=e=>{if(!down)return;e.preventDefault();const p=pos(e);cx.beginPath();cx.moveTo(lx,ly);cx.lineTo(p.x,p.y);cx.stroke();lx=p.x;ly=p.y;SIGPAD.dirty=true};
+  cv.onpointerup=()=>{down=false};
+  cv.onpointercancel=()=>{down=false};
+  cv.onpointerleave=()=>{down=false};
 }
 function settingsView(){
   const s=S.settings;
   if(CLOUD&&!isOwner())return accountView();
   return bar('الإعدادات')+`<div class="stack">
   ${usersCard()}
+  ${sigCard()}
   ${CLOUD?'':`<div class="warnbox">البيانات تُحفظ على هذا الجهاز فقط. خذ نسخة احتياطية من الأسفل بانتظام، وقبل مسح بيانات المتصفح أو تغيير الهاتف.</div>`}
   ${CLOUD?`<div class="card"><h2>الحساب</h2>
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
@@ -2150,7 +2266,7 @@ function itemView(){
   ${it.isNew?'':`<div class="card"><h2>حركة المخزن</h2>
    <div class="btns"><button class="btn soft" data-act="mvIn">+ وارد</button><button class="btn soft" data-act="mvOut">− منصرف</button></div>
    ${MV?mvFormHTML():''}
-   <div>${movesOf(it.id).length?movesOf(it.id).slice(0,12).map(m=>`<div class="mv"><div><div>${MVT[m.type]||m.type} · ${esc(whNm(m.whId))}</div><div class="d">${fmtDate(m.date)}${m.note?' · '+esc(m.note):''}</div><div class="d">بواسطة ${esc(m.byName||'غير مسجل')}</div></div>
+   <div>${movesOf(it.id).length?movesOf(it.id).slice(0,12).map(m=>`<div class="mv"><div><div>${MVT[m.type]||m.type} · ${esc(whNm(m.whId))}</div><div class="d">${fmtDate(m.date)}${m.note?' · '+esc(m.note):''}</div><div class="d">بواسطة ${esc(m.byName||'غير مسجل')} ${sigImg(m.by)}</div></div>
     <div style="text-align:end"><div class="amt ${m.type==='out'?'out':'in'}">${m.type==='out'?'−':'+'}${n(m.qty)}</div><button class="btn sm" style="margin-top:4px" data-act="mvRev" data-id="${m.id}">عكس</button></div></div>`).join(''):'<div class="note">لا توجد حركات بعد.</div>'}</div>
    <button class="btn soft" data-act="goLog">كل الحركات بالأسماء</button></div>`}
   <div class="card"><h2>شير</h2><div class="btns">
@@ -2298,6 +2414,54 @@ const acts={
   shareImg(d,b){shareItemImage(IT,b)},
   shareTxt(){shareItemText(IT)},
   itemPdfBtn(d,b){itemPdf(IT,b)},
+  goNewUser(){NU={name:'',email:'',password:'',sections:['stock'],busy:false};go('newuser')},
+  nuSec(d){if(!NU)return;const k=d.id,i=NU.sections.indexOf(k);if(i>=0)NU.sections.splice(i,1);else NU.sections.push(k);render()},
+  async userCreate(){
+    if(!NU||NU.busy)return;
+    const name=String(NU.name||'').trim(),email=String(NU.email||'').trim().toLowerCase(),pw=String(NU.password||'');
+    if(!name){toast('اكتب اسم الموظف');return}
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){toast('اكتب بريد إلكتروني صحيح');return}
+    if(pw.length<6){toast('كلمة السر ٦ حروف على الأقل');return}
+    NU.busy=true;render();
+    try{
+      const uid=await createAuthUser(email,pw);
+      ROSTER=roster().concat([{uid,name,email,role:'editor',active:true,at:Date.now()}]);
+      await saveRoster();
+      savePerm(uid,NU.sections);
+      toast('تم إنشاء حساب '+name);
+      NU=null;go('settings');
+    }catch(e){NU.busy=false;toast(e.message||'تعذر إنشاء الحساب');render()}
+  },
+  async userToggle(d){
+    const u=roster().find(x=>x.uid===d.id);if(!u)return;
+    u.active=u.active===false;ROSTER=roster();
+    await saveRoster();toast(u.active?'تم تشغيل الحساب':'تم إيقاف الحساب');render();
+  },
+  async userReset(d){
+    const u=roster().find(x=>x.uid===d.id);if(!u||!u.email){toast('مفيش بريد للمستخدم ده');return}
+    try{await FB.api.sendPasswordResetEmail(FB.auth,u.email);toast('اتبعت رابط تغيير كلمة السر على '+u.email)}
+    catch(e){toast('تعذر إرسال الرابط')}
+  },
+  userRemove(d,b){
+    const u=roster().find(x=>x.uid===d.id);if(!u)return;
+    confirmTap(b,async()=>{
+      ROSTER=roster().filter(x=>x.uid!==d.id);await saveRoster();
+      try{await cloudDel('meta','perm_'+d.id);await cloudDel('meta','sig_'+d.id)}catch(e){}
+      delete SIGS[d.id];
+      toast('اتشال من البرنامج. الحساب نفسه لسه موجود في فايربيز');render();
+    });
+  },
+  openSig(){go('sigpad')},
+  sigClear(){sigAfter();toast('اتمسح، ارسم تاني')},
+  sigCancel(){go('settings')},
+  async sigSave(){
+    const cv=$('#sigcv');if(!cv)return;
+    if(!SIGPAD.dirty){toast('ارسم توقيعك الأول');return}
+    const png=cv.toDataURL('image/png');
+    SIGS[FB.uid]=png;
+    if(!localOnly()){const ok=await cloudSet('meta',{id:'sig_'+FB.uid,png,at:Date.now()})}
+    toast('تم حفظ توقيعك');go('settings');
+  },
   goScan(){SC={cam:false,code:'',item:null,mode:null,qty:'',whId:((AW()[0]||{}).id||''),note:''};go('scan')},
   goLabels(){go('labels')},
   camToggle(){if(!SC)return;if(SC.cam){SC.cam=false;camStop();render()}else{SC.cam=true;render()}},
@@ -2388,6 +2552,7 @@ document.addEventListener('input',e=>{
   if(t.dataset.i!=null){const it=D.items[+t.dataset.i];it[t.dataset.k]=t.value;recalc();return}
   if(t.id==='ssearch'){WHF.q=t.value;stockList();return}
   if(t.dataset.sc){if(SC)SC[t.dataset.sc]=t.value;return}
+  if(t.dataset.nu){if(NU)NU[t.dataset.nu]=t.value;return}
   if(t.dataset.ex){EXN=t.value;return}
   if(t.dataset.ca){CA=CA||{};CA[t.dataset.ca]=t.value;return}
   if(t.dataset.cu){CU=CU||{};CU[t.dataset.cu]=t.value;return}
