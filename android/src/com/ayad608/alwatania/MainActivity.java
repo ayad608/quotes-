@@ -1,4 +1,4 @@
-package com.ayad608.quotes;
+package com.ayad608.alwatania;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
         s.setDisplayZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
+        s.setAllowContentAccess(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
 
