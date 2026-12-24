@@ -872,7 +872,17 @@ const X={
     return `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>${o.b?'<w:b/><w:bCs/>':''}${o.c?`<w:color w:val="${o.c}"/>`:''}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/><w:rtl/></w:rPr>${body}</w:r>`},
   p(runs,o={}){return `<w:p><w:pPr><w:bidi/>${o.bd?`<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="6" w:color="0A6C8B"/></w:pBdr>`:""}<w:spacing w:before="${o.before||0}" w:after="${o.after==null?100:o.after}"/>${o.jc?`<w:jc w:val="${o.jc}"/>`:''}</w:pPr>${runs}</w:p>`},
   img(){const cx=2857500,cy=Math.round(cx*284/502);return `<w:p><w:pPr><w:bidi/><w:spacing w:before="240" w:after="0"/><w:jc w:val="right"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="stamp"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="stamp.jpg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdStamp"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`},
-  imgLogo(){const cx=2286000,cy=Math.round(cx*476/1600);return `<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="60"/><w:jc w:val="right"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="2" name="logo"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`},
+  imgLogo(){const cx=2286000,cy=Math.round(cx*476/1600);return `<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="60"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="2" name="logo"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`},
+  head(title){
+    const half=4953,none=['top','left','bottom','right','insideH','insideV'].map(k=>`<w:${k} w:val="none" w:sz="0" w:space="0" w:color="auto"/>`).join('');
+    const s=S.settings,contacts=[s.phones,s.dept].filter(Boolean).join('   ');
+    const cell=(inner,w)=>`<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${inner}</w:tc>`;
+    const titleP=`<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="left"/></w:pPr>${X.r(title,{b:1,sz:44})}</w:p>`;
+    return `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="9906" w:type="dxa"/><w:tblBorders>${none}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${half}"/><w:gridCol w:w="${half}"/></w:tblGrid><w:tr>`
+     +cell(X.imgLogo()+X.p(X.r(contacts,{sz:20,c:'3B505C'}),{after:0}),half)
+     +cell(titleP,half)
+     +`</w:tr></w:tbl>`+X.p('',{after:160,bd:1});
+  },
   tc(runs,w,o={}){return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.fill?`<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>`:''}<w:vAlign w:val="center"/></w:tcPr>${X.p(runs,{after:0,jc:o.jc})}</w:tc>`},
   tbl(widths,rows){const b=k=>`<w:${k} w:val="single" w:sz="4" w:space="0" w:color="9FB8C2"/>`;
     return `<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${widths.reduce((a,b)=>a+b,0)}" w:type="dxa"/><w:tblBorders>${['top','left','bottom','right','insideH','insideV'].map(b).join('')}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map(w=>`<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${rows.map(r=>`<w:tr>${r}</w:tr>`).join('')}</w:tbl>`}
@@ -902,9 +912,7 @@ function quoteDocx(q){
   const head=['الكمية','البيان','سعر الوحدة','الإجمالي'].map((h,i)=>X.tc(X.r(h,{b:1,sz:22}),ws[i],{fill:'DCECF2',jc:'center'})).join('');
   const rows=[head].concat(q.items.map(it=>
     X.tc(X.r(n(toNum(it.q))),ws[0],{jc:'center'})+X.tc(X.r(it.desc),ws[1])+X.tc(X.r(n(toNum(it.price))),ws[2],{jc:'center'})+X.tc(X.r(n(toNum(it.q)*toNum(it.price))),ws[3],{jc:'center'})));
-  let b=X.imgLogo()+X.p(X.r('عرض سعر',{b:1,sz:44}),{jc:'center',after:60})
-   +X.p(X.r([s.phones,s.dept].filter(Boolean).join('   '),{sz:20,c:'3B505C'}),{jc:'center',after:0,bd:1})
-   +X.p('',{after:140})
+  let b=X.head('عرض سعر')
    +X.p(X.r('التاريخ: '+fmtDate(q.date)+'          كود العرض: '+n(q.no),{sz:22}),{after:120})
    +X.p(X.r('السادة / ',{sz:24})+X.r(q.customerName,{b:1,sz:26}),{after:200})
    +X.tbl(ws,rows)+X.p('',{after:80});
@@ -919,9 +927,7 @@ function stmtDocx(c,d,from,to){
   const hd=['التاريخ','البيان','مستحق','مدفوع','الرصيد'].map((h,i)=>X.tc(X.r(h,{b:1}),ws[i],{fill:'DCECF2',jc:'center'})).join('');
   const line=(a,bb,cc,dd,ee,bold)=>[a,bb,cc,dd,ee].map((v,i)=>X.tc(X.r(v,{b:bold}),ws[i],{jc:i===1?undefined:'center',fill:bold?'F2F7F9':undefined})).join('');
   const rows=[hd,line('','رصيد سابق','','',n(d.opening),1)].concat(d.rows.map(r=>line(fmtDate(r.date),r.desc,r.ch?n(r.ch):'',r.pa?n(r.pa):'',n(r.run))),[line('','الإجمالي',n(d.tc),n(d.tp),n(d.closing),1)]);
-  return X.imgLogo()+X.p(X.r('كشف حساب',{b:1,sz:44}),{jc:'center',after:60})
-   +X.p(X.r([s.phones,s.dept].filter(Boolean).join('   '),{sz:20,c:'3B505C'}),{jc:'center',after:0,bd:1})
-   +X.p('',{after:140})
+  return X.head('كشف حساب')
    +X.p(X.r('العميل: ')+X.r(c.name,{b:1,sz:26})+(c.phone?X.r('      هاتف: '+c.phone):''),{after:80})
    +X.p(X.r('من: '+(from?fmtDate(from):'البداية')+'      إلى: '+fmtDate(to||today())+'      تاريخ الإصدار: '+fmtDate(today())),{after:200})
    +X.tbl(ws,rows)+X.p('',{after:80})
