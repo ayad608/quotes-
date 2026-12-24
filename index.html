@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>عروض الأسعار</title>
+<title>الوطنية</title>
 <meta name="theme-color" content="#0a6c8b">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -14,18 +14,23 @@
 body{margin:0}
 /* Layout: Android-style app. Sticky top bar, scrolling content column, fixed bottom nav. Documents are white paper rendered at A4 width (794px) and scaled to fit. */
 :root{
-  --bg:#eef3f6; --surface:#ffffff; --surface2:#e6edf1; --ink:#12242f; --muted:#5a707d; --line:#d3dde3;
-  --accent:#0a6c8b; --accent-ink:#ffffff; --accent-soft:#d8ecf3;
-  --good:#17803d; --good-soft:#dcf1e3; --warn:#a85a0a; --warn-soft:#fbe9d2; --bad:#b42323; --bad-soft:#f9dcdc;
+  /* ألوان اللوجو: الكحلي #0d366e، الأزرق #008cc9، البرتقالي #f09113 */
+  --bg:#f2f6fa; --surface:#ffffff; --surface2:#e9f1f7; --ink:#0f2438; --muted:#5b7186; --line:#dce6ef;
+  --accent:#0b6394; --accent-ink:#ffffff; --accent-soft:#e2f0f8;
+  --navy:#0d366e; --blue:#008cc9; --brand:#f09113; --brand-soft:#fdf1dd;
+  --good:#16794a; --good-soft:#e0f3e9; --warn:#a86400; --warn-soft:#fdefd9; --bad:#b3261e; --bad-soft:#fbe4e2;
+  --radius:16px; --shadow:0 1px 2px rgba(13,54,110,.05),0 10px 26px -20px rgba(13,54,110,.45);
   --font:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --bg:#0d1a21; --surface:#15262f; --surface2:#1c3340; --ink:#e4eef3; --muted:#92a9b6; --line:#2a4352;
-  --accent:#4cc0e2; --accent-ink:#06222d; --accent-soft:#17414f;
+  --bg:#081521; --surface:#0f2231; --surface2:#17303f; --ink:#e7eff5; --muted:#8fa7b8; --line:#1f3a4b;
+  --accent:#3fb3e6; --accent-ink:#04202e; --accent-soft:#123b50;
+  --navy:#cfe3f5; --blue:#5cc4ef; --brand:#f7a83c; --brand-soft:#3a2a12;
   --good:#5fd08a; --good-soft:#163a25; --warn:#f0a85a; --warn-soft:#432a10; --bad:#f08a8a; --bad-soft:#4a1d1d; color-scheme:dark}}
 :root[data-theme="dark"]{
-  --bg:#0d1a21; --surface:#15262f; --surface2:#1c3340; --ink:#e4eef3; --muted:#92a9b6; --line:#2a4352;
-  --accent:#4cc0e2; --accent-ink:#06222d; --accent-soft:#17414f;
+  --bg:#081521; --surface:#0f2231; --surface2:#17303f; --ink:#e7eff5; --muted:#8fa7b8; --line:#1f3a4b;
+  --accent:#3fb3e6; --accent-ink:#04202e; --accent-soft:#123b50;
+  --navy:#cfe3f5; --blue:#5cc4ef; --brand:#f7a83c; --brand-soft:#3a2a12;
   --good:#5fd08a; --good-soft:#163a25; --warn:#f0a85a; --warn-soft:#432a10; --bad:#f08a8a; --bad-soft:#4a1d1d; color-scheme:dark}
 *{box-sizing:border-box}
 html{direction:rtl}
@@ -213,6 +218,64 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid v
 .sheet .s-row b{font-weight:600}
 .sheet .s-foot{margin-top:18px;padding-top:12px;border-top:1px solid #dbe6ec;font-size:13px;color:#3b505c;display:flex;justify-content:space-between;gap:10px}
 .offscreen{position:fixed;left:-12000px;top:0;width:794px}
+/* ================= واجهة الوطنية ================= */
+body{font-size:15px;line-height:1.6;-webkit-font-smoothing:antialiased;padding-block:0 150px}
+.wrap{max-width:720px}
+.bar{background:var(--surface);border-bottom:1px solid var(--line);padding:12px 16px;gap:12px;box-shadow:0 1px 0 rgba(13,54,110,.02)}
+.bar h1{font-size:18px;font-weight:700;letter-spacing:-.2px}
+.bar .sub{font-size:11.5px;font-weight:500;color:var(--muted);margin-top:2px}
+.bar>.btn.sm{min-height:38px;border-radius:12px;padding:0 14px;font-size:13px}
+.stack{gap:12px;padding-block:14px}
+.card{border-radius:var(--radius);border:1px solid var(--line);box-shadow:var(--shadow);padding:16px;gap:12px}
+.card h2{font-size:12.5px;font-weight:700;color:var(--muted);letter-spacing:.3px;display:flex;align-items:center;gap:8px;line-height:1.5}
+.card h2::before{content:"";flex:0 0 auto;width:4px;height:14px;border-radius:2px;background:var(--brand)}
+.note{font-size:12.5px;line-height:1.7;color:var(--muted)}
+.f label{font-size:12.5px;font-weight:600;color:var(--muted)}
+input,select,textarea{background:var(--surface2);border:1px solid transparent;border-radius:12px;padding:12px 14px;min-height:48px;font-size:15px;transition:background .15s,border-color .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{background:var(--surface);border-color:var(--accent);outline:none;box-shadow:0 0 0 3px var(--accent-soft)}
+.btn{border-radius:12px;font-weight:600;transition:transform .08s ease,box-shadow .15s ease;letter-spacing:.1px}
+.btn:active{transform:scale(.985)}
+.btn.pri{background:var(--navy);border-color:var(--navy);color:#fff;box-shadow:0 8px 18px -12px rgba(13,54,110,.9)}
+.btn.soft{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.btn.dng{background:transparent;color:var(--bad);border-color:#e9c3c0}
+.btn.sm{min-height:38px;border-radius:11px;font-size:13px;padding:0 14px}
+.row{border-radius:14px;padding:14px 16px;box-shadow:0 1px 2px rgba(13,54,110,.05);transition:transform .08s ease,box-shadow .15s ease}
+.row:active{transform:scale(.995);box-shadow:none}
+.row .r1 b{font-size:15.5px;font-weight:700}
+.row .r3 b{font-size:15.5px;font-weight:700}
+.chip{border-radius:8px;font-size:11.5px;font-weight:700;padding:2px 9px;letter-spacing:.2px}
+.chip.owe{background:var(--bad-soft);color:var(--bad)}
+.tabs button{border-radius:11px;font-weight:600;font-size:12.5px;min-height:38px}
+.tabs button.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.seg{background:var(--surface2);border-radius:13px;padding:4px}
+.seg button{border-radius:10px;font-size:12.5px;font-weight:600;min-height:40px}
+.seg button.on{background:var(--surface);color:var(--navy);box-shadow:0 1px 3px rgba(13,54,110,.14)}
+.tiles{gap:10px;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:11px 12px}
+.tile span{font-size:11px;font-weight:600;letter-spacing:.2px}
+.tile b{font-size:15.5px;font-weight:700;margin-top:2px;display:block;line-height:1.35}
+.nav{background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -8px 24px -22px rgba(13,54,110,.9)}
+.nav button{font-size:10.5px;font-weight:600;position:relative;gap:3px}
+.nav button.on{color:var(--navy)}
+.nav button.on::before{content:"";position:absolute;top:0;inset-inline-start:50%;transform:translateX(50%);width:26px;height:3px;border-radius:0 0 4px 4px;background:var(--brand)}
+.nav svg{width:23px;height:23px;stroke-width:1.7}
+.fab{background:var(--navy);border-radius:16px;box-shadow:0 12px 26px -12px rgba(13,54,110,.75);font-size:15px;min-height:54px}
+.empty{border-radius:14px;background:var(--surface);border:1px dashed var(--line)}
+.spec{padding:9px 0;font-size:14px}
+.spec b{font-weight:700}
+.entry{padding:12px 0}
+.mv{padding:11px 0}
+.thumb{border-radius:10px}
+.pcell img{border-radius:10px}
+.addphoto{border-radius:10px;background:var(--surface2);border-color:var(--accent)}
+.warnbox{border-radius:12px;padding:12px 14px;font-size:12.5px;font-weight:500}
+#toast span{border-radius:12px;background:var(--navy);color:#fff;box-shadow:0 10px 24px -14px rgba(13,54,110,.9)}
+.pvwrap{border-radius:12px}
+.urow{border-color:var(--line)}
+.sigpad{border-radius:14px;border-color:var(--line)}
+/* شاشة الدخول */
+.loginhd{display:block;width:210px;max-width:78%;height:auto;margin:4px auto 10px}
+.loginbrand{text-align:center;font-size:12.5px;color:var(--muted);font-weight:600;margin:-4px 0 6px;letter-spacing:.3px}
 </style>
 
 </head><body>
@@ -701,6 +764,8 @@ function gateHTML(){
     ${AUTH.slow?`<div class="btns"><button class="btn pri" data-act="doReload">إعادة المحاولة</button></div>`:''}
     <div class="note" style="opacity:.6">لو الشاشة وقفت أكتر من ١٥ ثانية، اقفل التطبيق وافتحه تاني.</div></div></div>`;
   if(st==='login')return `<div class="wrap"><div class="card" style="margin-top:36px">
+    <img class="loginhd" src="${LOGO}" alt="الوطنية للتبريد والتكييف">
+    <div class="loginbrand">نظام عروض الأسعار والمخازن</div>
     <h2>تسجيل الدخول</h2>
     <div class="f"><label for="lemail">البريد الإلكتروني</label><input id="lemail" type="email" inputmode="email" autocomplete="username" dir="ltr"></div>
     <div class="f"><label for="lpass">كلمة المرور</label><input id="lpass" type="password" autocomplete="current-password" dir="ltr"></div>
