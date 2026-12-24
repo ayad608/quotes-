@@ -1,5 +1,5 @@
-const C='quotes-v23';
-const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./vendor/firebase-app.js','./vendor/firebase-auth.js','./vendor/firebase-firestore.js'];
+const C='quotes-v24';
+const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./vendor/firebase-app.js','./vendor/firebase-auth.js','./vendor/firebase-firestore.js','./vendor/JsBarcode.all.min.js','./vendor/qrcode.js','./vendor/jsQR.js'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(CORE).catch(()=>{})))});
 self.addEventListener('activate',e=>e.waitUntil(
   caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

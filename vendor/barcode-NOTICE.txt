@@ -1,0 +1,20 @@
+Vendored third-party libraries for barcodes, QR codes and camera scanning.
+All are free and open source; nothing here phones home.
+
+JsBarcode v3.11.6 - https://github.com/lindell/JsBarcode
+  License: MIT
+  Used for: Code128 barcodes on item labels and the item screen.
+
+QR Code Generator for JavaScript (qrcode-generator) v1.4.4 - https://github.com/kazuhikoarase/qrcode-generator
+  Copyright (c) 2009 Kazuhiko Arase
+  License: MIT
+  Used for: the QR code on labels and the item screen (SVG output).
+
+jsQR v1.4.0 - https://github.com/cozmo/jsQR
+  License: Apache-2.0
+  Used for: reading QR codes from the camera when the browser has no
+  built-in BarcodeDetector.
+
+Licence texts:
+  MIT - https://opensource.org/licenses/MIT
+  Apache-2.0 - https://www.apache.org/licenses/LICENSE-2.0

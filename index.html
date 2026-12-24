@@ -120,6 +120,25 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid v
 .sheet .d-logo{height:64px}
 .sheet .d-head .d-title{font-size:26px}
 .doc,.sheet{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+/* ---- باركود و QR ومسح وملصقات ---- */
+.bcbox{background:#fff;padding:4px 0 0;text-align:center}
+.bcbox svg{max-width:100%;height:64px;display:inline-block}
+.bccode{font-size:16px;font-weight:700;color:#14232c;font-variant-numeric:tabular-nums;letter-spacing:.5px;margin-top:4px}
+.bcrow{display:flex;gap:14px;align-items:center;margin-top:12px}
+.qrbox{width:104px;height:104px;flex:0 0 auto;background:#fff}
+.qrbox svg{width:100%;height:100%;display:block}
+.camv{width:100%;max-height:50vh;background:#000;border-radius:10px;display:block;object-fit:cover}
+.lblpage{padding:9mm;min-height:1123px}
+.lblgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:3.5mm}
+.lbl{border:1px dashed #b9cdd6;border-radius:2mm;padding:1.4mm;display:flex;gap:1.4mm;align-items:center;height:30mm;overflow:hidden;background:#fff;color:#14232c;font-family:'IBM Plex Sans Arabic','Segoe UI',Tahoma,sans-serif}
+.lbl .q{width:20mm;height:20mm;flex:0 0 auto}
+.lbl .q svg{width:100%;height:100%;display:block}
+.lbl .m{flex:1;min-width:0;overflow:hidden}
+.lbl .nm{font-size:9pt;font-weight:700;line-height:1.2;max-height:2.4em;overflow:hidden}
+.lbl .b{height:10mm;margin:.4mm 0}
+.lbl .b svg{width:100%;height:100%;display:block}
+.lbl .cd{font-size:8pt;color:#3b505c;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media print{.lblpage{page-break-after:always}.lblpage:last-of-type{page-break-after:auto}}
 .doc .d-meta{display:flex;gap:36px;margin-bottom:10px;color:#3b505c}
 .doc .d-meta b{color:#14232c;font-variant-numeric:tabular-nums}
 .doc .d-to{font-size:17px;margin-bottom:14px}
@@ -943,7 +962,7 @@ const SECTIONS=[['quotes','عروض'],['stock','مخازن'],['cash','خزينة
 const V2S={quotes:'quotes',quote:'quotes',stock:'stock',wh:'stock',item:'stock',log:'stock',
   cash:'cash',cashnew:'cash',custody:'custody',custodyemp:'custody',custodyedit:'custody',
   expenses:'expenses',expcat:'expenses',expnewcat:'expenses',
-  customers:'customers',customer:'customers',statement:'customers',settings:'settings'};
+  customers:'customers',customer:'customers',statement:'customers',settings:'settings',scan:'stock',labels:'stock'};
 const PERM={};
 function allSections(){return SECTIONS.map(x=>x[0])}
 function permOf(uid){
@@ -988,6 +1007,7 @@ function render(){
     if(v==='quotes')h=quotesView();else if(v==='quote')h=quoteView();else if(v==='customers')h=customersView();
     else if(v==='customer')h=customerView();else if(v==='statement')h=statementView();
     else if(v==='stock')h=stockView();else if(v==='wh')h=whView();else if(v==='item')h=itemView();else if(v==='log')h=logView();
+    else if(v==='scan')h=scanView();else if(v==='labels')h=labelsView();
     else if(v==='cash')h=cashView();else if(v==='cashnew')h=cashFormView();
     else if(v==='expenses')h=expView();else if(v==='expcat')h=expCatView();else if(v==='expnewcat')h=expCatFormView();
     else if(v==='custody')h=custodyView();else if(v==='custodyemp')h=custodyEmpView();else if(v==='custodyedit')h=custodyFormView();
@@ -995,6 +1015,8 @@ function render(){
     $('#app').innerHTML=`<div class="wrap">${h}</div>`+nav();
     if(v==='quotes')quotesList();if(v==='customers')customersList();if(v==='stock')stockList();
     if(v==='wh'||v==='item')hydratePhotos($('#app'));
+    if(v==='scan')scanAfter();
+    if(v==='labels')labelsAfter();
     if(v==='quote'){refreshPreview()}
     if(v==='statement')refreshStmt();
   }catch(e){console.error(e);toast('تعذر عرض هذه الصفحة. ارجع للقائمة وحاول مرة أخرى.')}
@@ -1401,12 +1423,18 @@ function settingsView(){
 const LIB={
   jszip:['https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js','https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'],
   html2canvas:['https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js','https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'],
-  jspdf:['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js','https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js']
+  jspdf:['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js','https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'],
+  barcode:['./vendor/JsBarcode.all.min.js'],
+  qr:['./vendor/qrcode.js'],
+  jsqr:['./vendor/jsQR.js']
 };
 const LIBP={};
 function libReady(n){
   if(n==='jszip')return !!window.JSZip;
   if(n==='html2canvas')return !!window.html2canvas;
+  if(n==='barcode')return !!window.JsBarcode;
+  if(n==='qr')return typeof window.qrcode==='function';
+  if(n==='jsqr')return typeof window.jsQR==='function';
   return !!(window.jspdf&&window.jspdf.jsPDF);
 }
 function loadLib(n){
@@ -1820,6 +1848,153 @@ async function itemPdf(it,btn){
   }catch(e){console.error(e);toast('تعذر إنشاء ملف PDF')}
   finally{host.remove();if(btn){btn.disabled=false;btn.textContent=old}}
 }
+/* ============ باركود و QR ومسح ============ */
+const CODE_PREFIX='AYD-';
+const codeKey=v=>String(v==null?'':v).trim().toUpperCase().replace(/\s+/g,'');
+function itemByCode(code){const k=codeKey(code);if(!k)return null;return AI().find(it=>codeKey(it.code)===k)||null}
+function nextItemCode(){const used=new Set(AI().map(it=>codeKey(it.code)).filter(Boolean));let n=1001;while(used.has(CODE_PREFIX+n))n++;return CODE_PREFIX+n}
+function bcSVG(value,opts){
+  try{
+    if(!window.JsBarcode)return '';
+    const el=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    window.JsBarcode(el,String(value),Object.assign({format:'CODE128',width:2,height:60,displayValue:false,margin:0},opts||{}));
+    return el.outerHTML;
+  }catch(e){return ''}
+}
+function qrSVG(value,cell){
+  try{
+    if(typeof window.qrcode!=='function')return '';
+    const q=window.qrcode(0,'M');q.addData(String(value));q.make();
+    return q.createSvgTag({cellSize:cell||4,margin:0,scalable:true});
+  }catch(e){return ''}
+}
+/* توليد كود لأي صنف لسه ملهوش كود، وحفظه */
+async function ensureCodes(items){
+  await Promise.all([loadLib('barcode'),loadLib('qr')]);
+  let added=0;
+  for(const it of items){
+    if(String(it.code||'').trim())continue;
+    const o=clean(it);delete o.isNew;delete o._q;
+    o.code=nextItemCode();o.price=toNum(o.price);o.minQty=toNum(o.minQty);
+    if(put('items',o))added++;
+  }
+  if(added)dirty();
+  return {added,items:items.map(x=>itemById(x.id)||x)};
+}
+function codeBody(it){
+  const code=String(it.code||'').trim();
+  if(!code)return `<div class="note">الصنف ده ملهوش كود لسه. اعمل كود عشان تقدر تطبع ملصق وتمسحه بعدين.</div>
+   <button class="btn pri" data-act="iNewCode">توليد كود</button>`;
+  if(!(libReady('barcode')&&libReady('qr'))){
+    Promise.all([loadLib('barcode'),loadLib('qr')]).then(()=>{const el=$('#bcbody');if(el&&view.name==='item'&&IT)el.innerHTML=codeBody(IT)});
+    return '<div class="note">جاري تحميل مولّد الباركود…</div>';
+  }
+  return `<div class="bcbox">${bcSVG(code)}</div><div class="bccode" style="text-align:center"><bdi>${esc(code)}</bdi></div>
+  <div class="bcrow"><div class="qrbox">${qrSVG(code)}</div>
+   <div class="note" style="flex:1">امسح الكود بالكاميرا من شاشة «مسح باركود»، أو بالماسح اليدوي في خانة الكود. الملصق بيطلع بالباركود والـQR مع بعض.</div></div>
+  <div class="btns"><button class="btn" data-act="iLabel">طباعة ملصق</button><button class="btn soft" data-act="iNewCode">كود جديد</button></div>`;
+}
+function codeCard(it){return `<div class="card"><h2>الباركود</h2><div id="bcbody">${codeBody(it)}</div></div>`}
+
+/* ---- ورقة الملصقات ---- */
+function labelSheet(items){
+  const cells=items.map(it=>{
+    const code=String(it.code||'').trim();
+    return `<div class="lbl"><div class="q">${code?qrSVG(code,3):''}</div><div class="m">
+     <div class="nm">${esc(it.name||'')}</div>
+     <div class="b">${code?bcSVG(code,{width:2,height:64}):''}</div>
+     <div class="cd"><bdi>${esc(code||'بدون كود')}</bdi>${toNum(it.price)?' · '+money(it.price):''}</div></div></div>`;
+  }).join('');
+  return `<div class="doc lblpage"><div class="lblgrid">${cells}</div></div>`;
+}
+function labelDoc(items){
+  const per=24,pages=[];
+  for(let i=0;i<items.length;i+=per)pages.push(labelSheet(items.slice(i,i+per)));
+  return pages.join('')||`<div class="doc"><div class="note">لا توجد أصناف.</div></div>`;
+}
+function labelsAfter(){
+  if(!$('#lbpv'))return;
+  Promise.all([loadLib('barcode'),loadLib('qr')]).then(()=>{
+    const el=$('#lbpv');if(!el||view.name!=='labels')return;
+    el.innerHTML=labelDoc(AI().slice(0,24));
+    fit('#lbwrap','#lbpv');
+  });
+}
+
+/* ---- الكاميرا ---- */
+const CAM={stream:null,timer:0,det:null,cv:null};
+function camErr(e){
+  if(!e)return 'خطأ غير معروف';
+  if(e.name==='NotAllowedError')return 'الصلاحية مرفوضة من المتصفح';
+  if(e.name==='NotFoundError')return 'مفيش كاميرا على الجهاز';
+  if(e.name==='NotReadableError')return 'الكاميرا مشغولة بتطبيق تاني';
+  return e.message||e.name||'خطأ';
+}
+async function camStart(){
+  const v=$('#camv');if(!v)return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){toast('الكاميرا محتاجة الصفحة تتفتح بـHTTPS');return}
+  try{
+    CAM.stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+  }catch(e){toast('مش قادر أفتح الكاميرا: '+camErr(e));if(SC)SC.cam=false;return}
+  v.srcObject=CAM.stream;
+  try{await v.play()}catch(e){}
+  if(!CAM.det&&'BarcodeDetector' in window){
+    try{CAM.det=new window.BarcodeDetector({formats:['qr_code','code_128','ean_13','code_39','itf','codabar']})}catch(e){CAM.det=null}
+  }
+  if(!CAM.det)await loadLib('jsqr');
+  camLoop();
+}
+function camStop(){
+  if(CAM.timer){clearTimeout(CAM.timer);CAM.timer=0}
+  if(CAM.stream){CAM.stream.getTracks().forEach(t=>{try{t.stop()}catch(e){}});CAM.stream=null}
+  const v=$('#camv');if(v)v.srcObject=null;
+}
+async function camLoop(){
+  if(!SC||!SC.cam)return;
+  const v=$('#camv');
+  if(!v||!CAM.stream)return;
+  let val='';
+  try{
+    if(CAM.det){
+      if(v.videoWidth){const res=await CAM.det.detect(v);if(res&&res.length)val=res[0].rawValue||''}
+    }else if(window.jsQR&&v.videoWidth){
+      if(!CAM.cv)CAM.cv=document.createElement('canvas');
+      const cv=CAM.cv,w=640,h=Math.round(640*v.videoHeight/v.videoWidth);
+      cv.width=w;cv.height=h;
+      const cx=cv.getContext('2d',{willReadFrequently:true});
+      cx.drawImage(v,0,0,w,h);
+      const img=cx.getImageData(0,0,w,h);
+      const r=window.jsQR(img.data,w,h,{inversionAttempts:'dontInvert'});
+      if(r&&r.data)val=r.data;
+    }
+  }catch(e){}
+  if(val){onScan(val);return}
+  CAM.timer=setTimeout(camLoop,220);
+}
+function onScan(raw){
+  const code=String(raw||'').trim();if(!code)return;
+  camStop();
+  if(navigator.vibrate){try{navigator.vibrate(60)}catch(e){}}
+  const it=itemByCode(code);
+  SC={cam:false,code,item:it?clean(it):null,mode:null,qty:'',whId:(SC&&SC.whId)||((AW()[0]||{}).id||''),note:''};
+  toast(it?('تم قراءة: '+it.name):'الكود ده مش مسجل لأي صنف');
+  render();
+}
+function scanAfter(){
+  if(!SC)return;
+  if(SC.cam)camStart();
+  const i=$('#scanin');
+  if(i&&!SC.cam&&!SC.item&&!SC.mode)setTimeout(()=>{try{i.focus()}catch(e){}},120);
+}
+document.addEventListener('keydown',e=>{
+  const t=e.target;
+  if(t&&t.id==='scanin'&&(e.key==='Enter'||e.keyCode===13)){
+    e.preventDefault();
+    const v=String(t.value||'').trim();t.value='';
+    if(v)onScan(v);
+  }
+});
+
 /* ============ warehouse: views ============ */
 const WHF={tab:'items',q:''};
 let MV=null;
@@ -1827,7 +2002,7 @@ function stockView(){
   const t=WHF.tab;if(t==='log')return logView();
   return bar('المخازن','','',dig(AI().length)+' صنف · '+dig(AW().length)+' مخزن')+`<div class="stack">
   <div class="seg">${[['items','الأصناف'],['whs','المخازن'],['bal','الأرصدة'],['log','الحركات']].map(([k,l])=>`<button data-act="stTab" data-id="${k}" class="${t===k?'on':''}">${l}</button>`).join('')}</div>
-  ${t==='items'?`<input id="ssearch" type="search" placeholder="بحث بالاسم أو الكود" value="${esc(WHF.q)}"><div id="slist" class="stack" style="padding:0"></div>`:''}
+  ${t==='items'?`<div class="btns"><button class="btn pri" data-act="goScan">مسح باركود</button><button class="btn" data-act="goLabels">ملصقات</button></div><input id="ssearch" type="search" placeholder="بحث بالاسم أو الكود" value="${esc(WHF.q)}"><div id="slist" class="stack" style="padding:0"></div>`:''}
   ${t==='whs'?whsHTML():''}
   ${t==='bal'?balHTML():''}</div>
   <button class="fab" data-act="${t==='whs'?'newWh':'newItem'}">+ ${t==='whs'?'مخزن جديد':'صنف جديد'}</button>`;
@@ -1893,6 +2068,50 @@ function whView(){
   <div class="card"><h2>أصناف المخزن</h2>${its.length?its.map(it=>`<div class="spec"><span>${esc(it.name)}</span><b>${fmtQ(qAt(it,WH.id),it.unit)}</b></div>`).join(''):'<div class="note">لا توجد أصناف برصيد في هذا المخزن.</div>'}</div>
   <button class="btn dng" data-act="whDel">أرشفة المخزن</button>`}</div>`;
 }
+let SC=null;
+function scanFormHTML(st,it){
+  return `<div class="f"><label for="scq">الكمية</label><input id="scq" class="num" inputmode="decimal" data-sc="qty" value="${esc(st.qty)}"></div>
+  <div class="f"><label for="scw">المخزن</label><select id="scw" data-sc="whId">${AW().map(w=>`<option value="${w.id}" ${st.whId===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
+  <div class="f"><label for="scn">ملاحظة (مورد / عميل / رقم فاتورة)</label><input id="scn" data-sc="note" value="${esc(st.note)}"></div>
+  <div class="btns"><button class="btn pri" data-act="scanSave">حفظ ${MVT[st.mode]}</button><button class="btn" data-act="scanBack">رجوع</button></div>`;
+}
+function scanView(){
+  const st=SC||{},it=st.item;
+  let h=bar('مسح باركود',backBtn('tab','stock'),'',it?esc(it.name):'الكاميرا أو الماسح اليدوي');
+  h+=`<div class="stack"><div class="card"><h2>الكاميرا</h2>
+   <video id="camv" class="camv" playsinline muted ${st.cam?'':'style="display:none"'}></video>
+   <div class="btns" style="margin-top:10px"><button class="btn ${st.cam?'':'pri'}" data-act="camToggle">${st.cam?'إيقاف الكاميرا':'افتح الكاميرا'}</button>${(it||st.code)?'<button class="btn" data-act="scanClear">كود تاني</button>':''}</div>
+   <div class="f" style="margin-top:12px"><label for="scanin">أو اكتب الكود / امسحه بالماسح</label><input id="scanin" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AYD-1001"></div>
+   <div class="note">الماسح اليدوي بيكتب الكود في الخانة ويدوس Enter لوحده. جرّب الكاميرا في نور كويس وقرب من الكود.</div></div>`;
+  if(it){
+    const bal=AW().map(w=>{const q=qAt(it,w.id);return q?esc(w.name)+': '+fmtQ(q,it.unit):''}).filter(Boolean).join(' · ');
+    h+=`<div class="card"><h2>${esc(it.name)}</h2>
+     <div class="spec"><span>الكود</span><b><bdi>${esc(it.code)}</bdi></b></div>
+     <div class="spec"><span>الرصيد الحالي</span><b>${fmtQ(qAll(it),it.unit)}</b></div>
+     ${bal?`<div class="note">${bal}</div>`:''}
+     ${st.mode?scanFormHTML(st,it):`<div class="btns"><button class="btn pri" data-act="scanMode" data-id="in">+ وارد</button><button class="btn" data-act="scanMode" data-id="out">− منصرف</button><button class="btn soft" data-act="openItem" data-id="${it.id}">فتح الصنف</button></div>`}
+    </div>`;
+  }else if(st.code){
+    h+=`<div class="card"><h2>الكود مش معروف</h2>
+     <div class="spec"><span>الكود</span><b><bdi>${esc(st.code)}</bdi></b></div>
+     <div class="note">مفيش صنف بالكود ده. تقدر تعمل صنف جديد بالكود ده، أو تدور عليه بالاسم في المخزن.</div>
+     <div class="btns"><button class="btn pri" data-act="scanNew">صنف جديد بالكود ده</button><button class="btn" data-act="scanSearch">بحث بالاسم</button></div></div>`;
+  }else{
+    h+=`<div class="card"><div class="note">افتح الكاميرا أو امسح الكود بالماسح، ولما الصنف يتقرأ هتقدر تسجل وارد أو منصرف على طول.</div></div>`;
+  }
+  h+=`</div>`;
+  return h;
+}
+function labelsView(){
+  const items=AI();
+  const missing=items.filter(it=>!String(it.code||'').trim()).length;
+  return bar('ملصقات باركود',backBtn('tab','stock'),'',dig(items.length)+' صنف')+`<div class="stack">
+  <div class="card"><h2>طباعة الملصقات</h2>
+   <div class="note">${missing?dig(missing)+' صنف لسه من غير كود. لما تطبع، هيتولّد لهم كود تلقائي (AYD-1001 وما بعده) ويتحفظ على الصنف.':'كل الأصناف ليها كود.'}</div>
+   <div class="note">كل ورقة A4 فيها ٢٤ ملصق: QR + باركود + اسم الصنف + الكود والسعر.</div>
+   <div class="btns"><button class="btn pri" data-act="lbPrint">طباعة</button><button class="btn" data-act="lbPdf">ملف PDF</button></div></div>
+  <div class="card"><h2>معاينة أول ورقة</h2><div class="pvwrap" id="lbwrap"><div class="pv" id="lbpv"></div></div></div></div>`;
+}
 function itemView(){
   const it=IT;
   return bar(esc(it.name)||'صنف جديد',backBtn('tab','stock'),`<button class="btn pri sm" data-act="iSave">حفظ</button>`)+`<div class="stack">
@@ -1907,6 +2126,7 @@ function itemView(){
    <div class="grid3"><div class="f"><label for="iunit">الوحدة</label><input id="iunit" data-it="unit" value="${esc(it.unit)}"></div>
    <div class="f"><label for="iprice">سعر البيع</label><input id="iprice" class="num" inputmode="decimal" data-it="price" value="${esc(it.price)}"></div>
    <div class="f"><label for="imin">حد أدنى</label><input id="imin" class="num" inputmode="decimal" data-it="minQty" value="${esc(it.minQty)}"></div></div></div>
+  ${codeCard(it)}
   ${it.cat==='chiller'?`<div class="card"><h2>بيانات الشيلر</h2>
    <div class="grid2"><div class="f"><label for="cbr">الماركة</label><input id="cbr" data-sp="brand" value="${esc(it.chiller.brand)}"></div>
    <div class="f"><label for="cmo">الموديل</label><input id="cmo" class="num" data-sp="model" value="${esc(it.chiller.model)}"></div></div>
@@ -2064,6 +2284,7 @@ const acts={
   newItemHere(){IT=newItemObj(WH?WH.id:'');MV=null;go('item')},
   openItem(d){const it=itemById(d.id);if(!it)return;IT=clean(it);IT._q={};MV=null;go('item')},
   iSave(){if(!IT.name.trim()){toast('اكتب اسم الصنف');return}
+    const ck=codeKey(IT.code);if(ck&&AI().some(x=>x.id!==IT.id&&codeKey(x.code)===ck)){toast('الكود ده مستخدم لصنف تاني');return}
     const adj=IT._q||{};
     Object.keys(adj).forEach(w=>{const v=toNum(adj[w]),cur=qAt(IT,w),df=Math.round((v-cur)*1000)/1000;
       if(df)addMove({itemId:IT.id,whId:w,type:df>0?'in':'out',qty:Math.abs(df),note:'تسوية رصيد'})});
@@ -2077,6 +2298,36 @@ const acts={
   shareImg(d,b){shareItemImage(IT,b)},
   shareTxt(){shareItemText(IT)},
   itemPdfBtn(d,b){itemPdf(IT,b)},
+  goScan(){SC={cam:false,code:'',item:null,mode:null,qty:'',whId:((AW()[0]||{}).id||''),note:''};go('scan')},
+  goLabels(){go('labels')},
+  camToggle(){if(!SC)return;if(SC.cam){SC.cam=false;camStop();render()}else{SC.cam=true;render()}},
+  scanMode(d){if(!SC||!SC.item)return;SC.mode=d.id;SC.qty='';render()},
+  scanBack(){if(!SC)return;SC.mode=null;SC.qty='';render()},
+  scanClear(){camStop();SC={cam:false,code:'',item:null,mode:null,qty:'',whId:(SC&&SC.whId)||'',note:''};render()},
+  scanSave(){const q=toNum(SC.qty);if(!q){toast('اكتب الكمية');return}
+    if(!SC.whId){toast('اختر المخزن');return}
+    if(SC.mode==='out'&&q>qAt(SC.item,SC.whId)){toast('الكمية أكبر من الرصيد في المخزن ده');return}
+    if(!addMove({itemId:SC.item.id,whId:SC.whId,type:SC.mode,qty:q,note:SC.note||('مسح باركود '+SC.code)}))return;
+    dirty();toast(SC.mode==='in'?'تم تسجيل وارد '+n(q):'تم تسجيل منصرف '+n(q));
+    SC={cam:SC.cam,code:'',item:null,mode:null,qty:'',whId:SC.whId,note:''};render()},
+  scanNew(){const c=SC&&SC.code;if(!c)return;camStop();const it=newItemObj('');it.code=c;IT=it;MV=null;go('item')},
+  scanSearch(){const c=SC&&SC.code;WHF.tab='items';WHF.q=c||'';go('stock')},
+  iNewCode(){IT.code=nextItemCode();toast('الكود '+IT.code+' — اضغط حفظ');render()},
+  iLabel(){if(!String(IT.code||'').trim()){toast('اعمل كود للصنف أولا');return}printDoc(labelDoc([IT]))},
+  async lbPrint(d,b){const items=AI().slice();if(!items.length){toast('لا توجد أصناف');return}
+    const old=b&&b.textContent;if(b){b.disabled=true;b.textContent='جاري التجهيز…'}
+    try{const r=await ensureCodes(items);
+      if(r.added)toast('اتولّد '+dig(r.added)+' كود جديد');
+      if(r.items.some(x=>!String(x.code||'').trim())){toast('فيه أصناف من غير كود، حاول تاني');return}
+      printDoc(labelDoc(r.items));
+    }finally{if(b){b.disabled=false;b.textContent=old}}},
+  async lbPdf(d,b){const items=AI().slice();if(!items.length){toast('لا توجد أصناف');return}
+    const old=b&&b.textContent;if(b){b.disabled=true;b.textContent='جاري التجهيز…'}
+    try{const r=await ensureCodes(items);
+      if(r.added)toast('اتولّد '+dig(r.added)+' كود جديد');
+      if(r.items.some(x=>!String(x.code||'').trim())){toast('فيه أصناف من غير كود، حاول تاني');return}
+      await exportPdf(labelDoc(r.items),'ملصقات-الأصناف.pdf',null);
+    }finally{if(b){b.disabled=false;b.textContent=old}}},
   async itemPrintBtn(d,b){const host=document.createElement('div');host.className='offscreen';host.innerHTML=itemCard(IT);document.body.appendChild(host);await hydratePhotos(host);const html=host.innerHTML;host.remove();printDoc(html)},
   itemToQuote(){const it=IT;if(!it.name.trim()){toast('اكتب اسم الصنف أولا');return}
     D=newQuote();D.items=[{q:1,desc:[it.name,specLine(it)].filter(Boolean).join('\n'),price:toNum(it.price)}];go('quote')},
@@ -2136,6 +2387,7 @@ document.addEventListener('input',e=>{
   if(t.id==='csearch'){F.cq=t.value;customersList();return}
   if(t.dataset.i!=null){const it=D.items[+t.dataset.i];it[t.dataset.k]=t.value;recalc();return}
   if(t.id==='ssearch'){WHF.q=t.value;stockList();return}
+  if(t.dataset.sc){if(SC)SC[t.dataset.sc]=t.value;return}
   if(t.dataset.ex){EXN=t.value;return}
   if(t.dataset.ca){CA=CA||{};CA[t.dataset.ca]=t.value;return}
   if(t.dataset.cu){CU=CU||{};CU[t.dataset.cu]=t.value;return}
