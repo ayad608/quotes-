@@ -409,7 +409,9 @@ const clean=o=>JSON.parse(JSON.stringify(o));
 const h32=s=>{let h=0;for(let i=0;i<s.length;i++){h=(h*31+s.charCodeAt(i))|0}return Math.abs(h).toString(36)};
 const autoId=(col,i,o)=>'auto-'+col+'-'+i+'-'+h32(String((o&&o.name)||(o&&o.desc)||(o&&o.no)||'')+'|'+String((o&&o.phone)||'')+'|'+String((o&&o.amount)||''));
 function put(col,obj){
-  const rec=clean(obj),a=S[col],i=a.findIndex(x=>x.id===rec.id);if(i<0)a.push(rec);else a[i]=rec;
+  const rec=clean(obj);
+  if(col!=='meta'){if(!rec.by)rec.by=FB.uid;if(!rec.byName)rec.byName=meName();if(!rec.at)rec.at=Date.now()}
+  const a=S[col],i=a.findIndex(x=>x.id===rec.id);if(i<0)a.push(rec);else a[i]=rec;
   if(localOnly())return lsSave();
   cloudSet(col,rec);return true;
 }
@@ -1402,7 +1404,7 @@ function customerView(){
    <div class="tiles"><div class="tile"><span>إجمالي الأعمال</span><b>${money(b.c)}</b></div><div class="tile"><span>المدفوع</span><b>${money(b.p)}</b></div><div class="tile"><span>${b.r<0?'له (زيادة)':'المتبقي عليه'}</span><b style="color:${b.r>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.r))}</b></div></div>
    <div class="btns"><button class="btn soft" data-act="lNew" data-id="charge">+ عمل / مستحق</button><button class="btn soft" data-act="lNew" data-id="payment">+ دفعة</button><button class="btn pri" data-act="stmt">كشف حساب</button></div></div>
   ${ledgerFormHTML()}
-  <div class="card"><h2>حركة الحساب</h2>${ents.length?ents.map(e=>`<div class="entry"><div><div>${esc(e.desc)||(e.type==='payment'?'دفعة':'عمل')}</div><div class="d">${fmtDate(e.date)} · ${e.type==='payment'?'دفعة':'مستحق'}</div></div><div style="text-align:end"><div class="amt ${e.type==='payment'?'pay':''}">${e.type==='payment'?'−':''}${money(e.amount)}</div><button class="btn sm dng" style="margin-top:4px" data-act="lDel" data-id="${e.id}">حذف</button></div></div>`).join(''):'<div class="note">لا توجد حركات بعد.</div>'}</div>
+  <div class="card"><h2>حركة الحساب</h2>${ents.length?ents.map(e=>`<div class="entry"><div><div>${esc(e.desc)||(e.type==='payment'?'دفعة':'عمل')}</div><div class="d">${fmtDate(e.date)} · ${e.type==='payment'?'دفعة':'مستحق'}</div>${e.byName?`<div class="d">سجّلها ${esc(e.byName)} ${sigImg(e.by)}</div>`:''}</div><div style="text-align:end"><div class="amt ${e.type==='payment'?'pay':''}">${e.type==='payment'?'−':''}${money(e.amount)}</div><button class="btn sm dng" style="margin-top:4px" data-act="lDel" data-id="${e.id}">حذف</button></div></div>`).join(''):'<div class="note">لا توجد حركات بعد.</div>'}</div>
   <div class="card"><h2>عروض الأسعار</h2>${qs.length?qs.map(x=>`<button class="row" data-act="openQuote" data-id="${x.id}"><div class="r1"><b>عرض رقم ${n(x.no)}</b><span class="chip ${x.status}">${STATUS[x.status]}</span></div><div class="r3"><span>${fmtDate(x.date)}</span><b>${money(totals(x).total)}</b></div></button>`).join(''):'<div class="note">لا توجد عروض لهذا العميل.</div>'}
    <button class="btn soft" data-act="newQuoteFor">+ عرض سعر لهذا العميل</button></div>
   <div class="card"><h2>عقود الصيانة</h2>${(function(){const cs=S.contracts.filter(x=>x.customerId===C.id);return cs.length?cs.map(contractRow).join(''):'<div class="note">لا توجد عقود لهذا العميل.</div>'})()}
@@ -1443,7 +1445,7 @@ function cashRowsHTML(){
   return list.map(r=>{
     const c=r.customerId?S.customers.find(x=>x.id===r.customerId):null;
     return `<div class="entry"><div><div>${esc(r.desc)||(r.type==='out'?'منصرف':'وارد')}</div>
-     <div class="d">${fmtDate(r.date)} · ${r.type==='out'?'منصرف':'وارد'}${c?' · '+esc(c.name):''}${r.byName?' · '+esc(r.byName):''}</div></div>
+     <div class="d">${fmtDate(r.date)} · ${r.type==='out'?'منصرف':'وارد'}${c?' · '+esc(c.name):''}${r.byName?' · '+esc(r.byName):''}${r.byName?sigImg(r.by):''}</div></div>
      <div style="text-align:end"><div class="amt ${r.type==='out'?'':'pay'}">${r.type==='out'?'−':'+'}${money(r.amount)}</div>
      <button class="btn sm dng" style="margin-top:4px" data-act="caDel" data-id="${esc(r.id)}">حذف</button></div></div>`;
   }).join('');
@@ -1557,7 +1559,7 @@ function custodyFormView(){
    <div class="f"><label for="cur">تاريخ الرجوع (لو رجعت)</label><input id="cur" type="date" data-cu="returned" value="${esc(r.returned)}"></div>
    <div class="f"><label for="cux">ملاحظات</label><textarea id="cux" data-cu="notes" rows="2">${esc(r.notes)}</textarea></div></div>
   ${r.id?`<div class="btns">${r.returned?'':`<button class="btn pri" data-act="cuReturn" data-id="${esc(r.id)}">رجعت النهاردة</button>`}<button class="btn dng" data-act="cuDel" data-id="${esc(r.id)}">حذف العهد</button></div>`:''}
-  ${r.id&&r.byName?`<div class="note">سجّلها ${esc(r.byName)}</div>`:''}</div>`;
+  ${r.id&&r.byName?`<div class="note">سجّلها ${esc(r.byName)} ${sigImg(r.by)}</div>`:''}</div>`;
 }
 
 /* ----- المصروفات ----- */
@@ -1568,12 +1570,12 @@ function expRows(m){
   S.cash.forEach(r=>{
     if(r.type!=='out')return;
     if(String(r.date||'').slice(0,7)!==m)return;
-    rows.push({src:'خزينة',cat:String(r.cat||''),amount:toNum(r.amount),date:r.date,desc:String(r.desc||''),by:String(r.byName||''),id:r.id});
+    rows.push({src:'خزينة',cat:String(r.cat||''),amount:toNum(r.amount),date:r.date,desc:String(r.desc||''),by:String(r.byName||''),byId:String(r.by||''),id:r.id});
   });
   S.custody.forEach(r=>{
     const v=toNum(r.value);if(!v)return;
     if(String(r.date||'').slice(0,7)!==m)return;
-    rows.push({src:'عهد',cat:String(r.cat||''),amount:v,date:r.date,desc:String(r.name||'')+(toNum(r.qty)>1?' ×'+n(r.qty):''),by:String(r.byName||''),id:r.id});
+    rows.push({src:'عهد',cat:String(r.cat||''),amount:v,date:r.date,desc:String(r.name||'')+(toNum(r.qty)>1?' ×'+n(r.qty):''),by:String(r.byName||''),byId:String(r.by||''),id:r.id});
   });
   return rows.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
 }
@@ -1617,7 +1619,7 @@ function expCatView(){
   const tot=rows.reduce((s,r)=>s+r.amount,0);
   return bar(esc(EXC)||'بدون بند',backBtn('tab','expenses'),monthLabel(EX.m))+`<div class="stack">
   <div class="card"><h2>${dig(rows.length)} حركة · ${monthLabel(EX.m)}</h2><div style="font-size:24px;font-weight:700">${money(tot)}</div></div>
-  <div class="card">${rows.length?rows.map(r=>`<div class="entry"><div><div>${esc(r.desc)||'—'}</div><div class="d">${fmtDate(r.date)} · ${r.src}${r.by?' · '+esc(r.by):''}</div></div><div style="text-align:end"><div class="amt">${money(r.amount)}</div></div></div>`).join(''):'<div class="note">لا توجد حركات في البند ده.</div>'}</div></div>`;
+  <div class="card">${rows.length?rows.map(r=>`<div class="entry"><div><div>${esc(r.desc)||'—'}</div><div class="d">${fmtDate(r.date)} · ${r.src}${r.by?' · '+esc(r.by):''}${r.by?sigImg(r.byId):''}</div></div><div style="text-align:end"><div class="amt">${money(r.amount)}</div></div></div>`).join(''):'<div class="note">لا توجد حركات في البند ده.</div>'}</div></div>`;
 }
 function expCatFormView(){
   return bar('بند جديد',backBtn('tab','expenses'),`<button class="btn pri sm" data-act="exSaveCat">حفظ</button>`)+`<div class="stack">
