@@ -464,7 +464,7 @@ function AW(){return S.warehouses.filter(x=>!x.archived)}
 async function pushAll(o){
   toast('جاري رفع النسخة على السحابة…');
   for(const col of COLS){for(const r of (o[col]||[]))await FB.api.setDoc(FB.api.doc(FB.db,col,r.id),clean(r))}
-  for(const r of (o.cash||[]))await pushRecord('meta',{...clean(r),id:cashKey(r.id)});
+  for(const r of (o.cash||[]))await pushRecord('cash',{...clean(r),id:r.id});
   for(const r of (o.custody||[]))await pushRecord('meta',{...clean(r),id:custodyKey(r.id)});
   const st={...o.settings};delete st.id;
   await FB.api.setDoc(FB.api.doc(FB.db,'meta','settings'),st);
@@ -566,12 +566,12 @@ function cashPut(rec){
   const r=normCash(clean(rec));r.by=r.by||FB.uid;r.byName=r.byName||meName();r.at=r.at||Date.now();
   const i=S.cash.findIndex(x=>x.id===r.id);if(i<0)S.cash.push(r);else S.cash[i]=r;
   if(localOnly())return lsSave();
-  cloudSet('meta',{...clean(r),id:cashKey(r.id)});return true;
+  cloudSet('cash',{...clean(r),id:r.id});return true;
 }
 function cashDel(id){
   S.cash=S.cash.filter(x=>x.id!==id);
   if(localOnly())return lsSave();
-  cloudDel('meta',cashKey(id));return true;
+  cloudDel('cash',id);return true;
 }
 function custodyPut(rec){
   const r=normCustody(clean(rec));r.by=r.by||FB.uid;r.byName=r.byName||meName();r.at=r.at||Date.now();
@@ -624,9 +624,16 @@ function purDel(id){
 function nextPurNo(){let mx=100;S.purchases.forEach(p=>{if(toNum(p.no)>mx)mx=toNum(p.no)});return mx+1}
 function supBalance(id){
   const inv=S.purchases.filter(p=>p.supplierId===id).reduce((a,p)=>a+purTotal(p),0);
+  // المدفوعات بتتقرا من الخزينة، فمين معندوش خزينة الأرقام دي مش متاحة له
+  if(!cashOK())return {inv:inv,paid:null,bal:null,known:false};
   const paid=S.cash.filter(r=>r.type==='out'&&r.supplierId===id).reduce((a,r)=>a+toNum(r.amount),0);
-  return {inv,paid,bal:Math.round((inv-paid)*100)/100};
+  return {inv,paid,bal:Math.round((inv-paid)*100)/100,known:true};
 }
+function supChip(b){
+  if(!b.known)return '<span class="chip">مدفوعات غير متاحة</span>';
+  return b.bal>0?'<span class="chip owe">علينا</span>':(b.bal<0?'<span class="chip">دفعنا زيادة</span>':'<span class="chip ok">مسدد</span>');
+}
+function supBalCell(b){return moneyNA(b.known?Math.abs(b.bal):null)}
 function supStmtData(id,from,to){
   const rows=[];
   S.purchases.filter(p=>p.supplierId===id).forEach(p=>rows.push({date:p.date,desc:'فاتورة شراء رقم '+n(p.no),ch:purTotal(p),pa:0,ts:p.at||0}));
@@ -682,19 +689,33 @@ function startSync(){
     const ca=[],cu=[],su=[],pu=[],co=[],vi=[],bk=[],tr=[],cq=[];
     snap.docs.forEach(d=>{
       const id=d.id,data=d.data()||{};
-      if(id.indexOf('cash_')===0)ca.push(normCash({...data,id:id.slice(5)}));
-      else if(id.indexOf('custody_')===0)cu.push(normCustody({...data,id:id.slice(8)}));
+      if(id.indexOf('custody_')===0)cu.push(normCustody({...data,id:id.slice(8)}));
       else if(id.indexOf('sup_')===0)su.push(normSup({...data,id:id.slice(4)}));
       else if(id.indexOf('pur_')===0)pu.push(normPur({...data,id:id.slice(4)}));
       else if(id.indexOf('con_')===0)co.push(normCon({...data,id:id.slice(4)}));
       else if(id.indexOf('vis_')===0)vi.push(normVis({...data,id:id.slice(4)}));
       else if(id.indexOf('bank_')===0)bk.push(normBank({...data,id:id.slice(5)}));
-      else if(id.indexOf('tr_')===0)tr.push(normTr({...data,id:id.slice(3)}));
       else if(id.indexOf('chq_')===0)cq.push(normChq({...data,id:id.slice(4)}));
       else if(id.indexOf('perm_')===0)PERM[id.slice(5)]={sections:Array.isArray(data.sections)?data.sections:null};
     });
-    S.cash=ca;S.custody=cu;S.suppliers=su;S.purchases=pu;S.contracts=co;S.visits=vi;S.banks=bk;S.transfers=tr;S.cheques=cq;softRender();
+    S.custody=cu;S.suppliers=su;S.purchases=pu;S.contracts=co;S.visits=vi;S.banks=bk;S.cheques=cq;softRender();
   },e=>{});
+  // الخزينة مجموعة مستقلة: صاحب قسم الخزينة (أو المالك) بس بيقراها
+  if(cashOK()){
+    FB.api.onSnapshot(FB.api.collection(FB.db,'cash'),snap=>{
+      S.cash=snap.docs.map(d=>normCash({...d.data(),id:d.id}));softRender();
+    },e=>{S.cash=[];softRender()});
+  }
+  // التحويلات: صاحب الخزينة بيشوف الكل؛ صاحب البنوك بيشوف تحويلات البنك/بنك بس
+  if(cashOK()){
+    FB.api.onSnapshot(FB.api.collection(FB.db,'transfers'),snap=>{
+      S.transfers=snap.docs.map(d=>normTr({...d.data(),id:d.id}));softRender();
+    },e=>{S.transfers=[];softRender()});
+  }else if(canSee('banks')){
+    FB.api.onSnapshot(FB.api.query(FB.api.collection(FB.db,'transfers'),FB.api.where('kind','==','bank')),snap=>{
+      S.transfers=snap.docs.map(d=>normTr({...d.data(),id:d.id}));softRender();
+    },e=>{S.transfers=[];softRender()});
+  }
   if(isOwner()){
     FB.api.onSnapshot(FB.api.collection(FB.db,'users'),snap=>{
       S.users=snap.docs.map(d=>{const v=d.data()||{};return {uid:d.id,name:String(v.name||''),email:String(v.email||''),role:String(v.role||''),active:v.active!==false}});
@@ -826,7 +847,7 @@ async function migrateLocal(){
       if(done%8===0)softRender();
     }
   }
-  for(const r of (L.cash||[])){const ok=await pushRecord('meta',{...clean(r),id:cashKey(r.id)});done++;if(!ok)fail++;MIG.done=done;MIG.failed=fail}
+  for(const r of (L.cash||[])){const ok=await pushRecord('cash',{...clean(r),id:r.id});done++;if(!ok)fail++;MIG.done=done;MIG.failed=fail}
   for(const r of (L.custody||[])){const ok=await pushRecord('meta',{...clean(r),id:custodyKey(r.id)});done++;if(!ok)fail++;MIG.done=done;MIG.failed=fail}
   await migratePhotos(L);
   if(!fail){
@@ -1168,6 +1189,11 @@ function mySections(){
   return permOf(FB.uid);
 }
 function canSee(sec){return sec==='settings'||mySections().indexOf(sec)>=0}
+// الخزينة الخام لمين؟ صاحب قسم الخزينة والمالك بس. أي حساب تاني بياخد ملصق «غير متاح» مش رقم ناقص.
+function cashOK(){return canSee('cash')}
+const NA_TEXT='غير متاح لحسابك دلوقتي';
+function moneyNA(v){return (v===null||v===undefined)?`<span class="muted">${NA_TEXT}</span>`:money(v)}
+function naCard(what){return `<div class="card"><div class="note" style="color:var(--bad)">${what} ${NA_TEXT}.</div></div>`}
 function firstSection(){const a=mySections();return a.length?a[0]:'settings'}
 function savePerm(uid,secs){
   const list=allSections().filter(k=>secs.indexOf(k)>=0);
@@ -1574,7 +1600,7 @@ function custodyFormView(){
 let BK=null,TR=null,CH=null;
 const CHF={t:''};
 function normBank(o){o=o||{};return {id:String(o.id||uid()),name:String(o.name||''),bank:String(o.bank||''),acc:String(o.acc||''),iban:String(o.iban||''),opening:toNum(o.opening),notes:String(o.notes||''),active:o.active!==false,by:String(o.by||''),byName:String(o.byName||''),at:toNum(o.at)||0}}
-function normTr(o){o=o||{};return {id:String(o.id||uid()),date:String(o.date||today()),amount:toNum(o.amount),fromType:o.fromType==='cash'?'cash':'bank',fromId:String(o.fromId||''),toType:o.toType==='cash'?'cash':'bank',toId:String(o.toId||''),note:String(o.note||''),by:String(o.by||''),byName:String(o.byName||''),at:toNum(o.at)||0}}
+function normTr(o){o=o||{};return {id:String(o.id||uid()),kind:(o.fromType==='cash'||o.toType==='cash'||o.kind==='cash')?'cash':'bank',date:String(o.date||today()),amount:toNum(o.amount),fromType:o.fromType==='cash'?'cash':'bank',fromId:String(o.fromId||''),toType:o.toType==='cash'?'cash':'bank',toId:String(o.toId||''),note:String(o.note||''),by:String(o.by||''),byName:String(o.byName||''),at:toNum(o.at)||0}}
 function normChq(o){o=o||{};return {id:String(o.id||uid()),no:String(o.no||''),type:o.type==='out'?'out':'in',amount:toNum(o.amount),dueDate:String(o.dueDate||today()),bankId:String(o.bankId||''),party:String(o.party||''),status:['pending','collected','bounced','cancelled'].indexOf(o.status)>=0?o.status:'pending',collectedDate:String(o.collectedDate||''),photos:(Array.isArray(o.photos)?o.photos:[]).map(String).filter(Boolean),note:String(o.note||''),by:String(o.by||''),byName:String(o.byName||''),at:toNum(o.at)||0}}
 const CHQ_ST={pending:['معلق',''],collected:['اتحصّل','pay'],bounced:['مرتجع','owe'],cancelled:['ملغي','']};
 const bankOf=id=>S.banks.find(b=>b.id===id)||null;
@@ -1599,14 +1625,15 @@ function trPut(rec){
     cashPut({id:'tr_'+r.id,date:r.date,type:inCash?'in':'out',amount:r.amount,desc:(r.note||'تحويل')+(inCash?' — من ':' — إلى ')+(inCash?bankLabel(bankOf(r.fromId)):bankLabel(bankOf(r.toId))),cat:'',customerId:''});
   }
   if(localOnly())return lsSave();
-  cloudSet('meta',{...clean(r),id:'tr_'+r.id});return true;
+  r.kind=(r.fromType==='cash'||r.toType==='cash')?'cash':'bank';
+  cloudSet('transfers',{...clean(r),id:r.id});return true;
 }
 function trDel(id){
   const t=S.transfers.find(x=>x.id===id);
   S.transfers=S.transfers.filter(x=>x.id!==id);
   if(t&&(t.fromType==='cash'||t.toType==='cash'))cashDel('tr_'+id);
   if(localOnly())return lsSave();
-  cloudDel('meta','tr_'+id);return true;
+  cloudDel('transfers',id);return true;
 }
 function chqPut(rec){
   const r=normChq(clean(rec));r.by=r.by||FB.uid;r.byName=r.byName||meName();r.at=r.at||Date.now();
@@ -1635,7 +1662,7 @@ function bankRow(b){
   return `<button class="row" data-act="openBank" data-id="${esc(b.id)}">
     <div class="r1"><b>${esc(b.name)||'حساب بدون اسم'}</b><span class="chip">${esc(b.bank)||'—'}</span></div>
     <div class="r2">${b.acc?'رقم '+esc(b.acc):'بدون رقم حساب'}${b.iban?' · '+esc(b.iban):''}</div>
-    <div class="r3"><span>الرصيد</span><b>${money(bal.net)}</b></div></button>`;
+    <div class="r3"><span>الرصيد</span>${cashOK()?`<b>${money(bal.net)}</b>`:`<b class="muted">غير متاح</b>`}</div></button>`;
 }
 function trRow(t){
   const from=t.fromType==='cash'?'الخزينة':bankLabel(bankOf(t.fromId));
@@ -1657,7 +1684,8 @@ function banksView(){
   const trs=S.transfers.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))||((b.at||0)-(a.at||0))).slice(0,20);
   return bar('البنوك',backBtn('tab','cash'),'')+`<div class="stack">
    <div class="card"><h2>إجمالي أرصدة البنوك</h2>
-    <div style="font-size:28px;font-weight:700;color:${tot<0?'var(--bad)':'var(--good)'}">${money(tot)}</div>
+    ${cashOK()?`<div style="font-size:28px;font-weight:700;color:${tot<0?'var(--bad)':'var(--good)'}">${money(tot)}</div>`
+     :`<div class="note" style="color:var(--bad)">${NA_TEXT} — الرصيد بيتحسب من تحويلات الخزينة كمان.</div>`}
     <div class="note">${dig(S.banks.length)} حساب · ${dig(S.transfers.length)} تحويل · ${dig(pendingChqs().length)} شيك معلق</div></div>
    <div class="card"><h2>الحسابات</h2>${S.banks.length?S.banks.map(bankRow).join(''):'<div class="note">لسه مفيش حسابات بنك. اضغط «+ حساب بنك» تحت.</div>'}</div>
    <div class="btns"><button class="btn pri" data-act="newBank">+ حساب بنك</button><button class="btn soft" data-act="tab" data-id="chqs">الشيكات ›</button></div>
@@ -1676,7 +1704,7 @@ function bankView(){
     <div class="f"><label for="bki">IBAN (اختياري)</label><input id="bki" data-bk="iban" value="${esc(r.iban)}"></div>
     <div class="f"><label for="bko">رصيد افتتاحي</label><input id="bko" class="num" inputmode="decimal" data-bk="opening" value="${esc(r.opening)}"></div>
     <div class="f"><label for="bkx">ملاحظات</label><textarea id="bkx" data-bk="notes" rows="2">${esc(r.notes)}</textarea></div>
-    ${r.isNew?'':`<div class="tiles" style="margin-top:10px"><div class="tile"><span>الرصيد الحالي</span><b>${money(bal.net)}</b></div><div class="tile"><span>وارد</span><b>${money(bal.inn)}</b></div><div class="tile"><span>صادر</span><b>${money(bal.out)}</b></div></div>`}</div>
+    ${r.isNew?'':`<div class="tiles" style="margin-top:10px"><div class="tile"><span>الرصيد الحالي</span>${cashOK()?`<b>${money(bal.net)}</b>`:`<b class="muted" style="font-size:13px">غير متاح</b>`}</div><div class="tile"><span>وارد</span>${cashOK()?`<b>${money(bal.inn)}</b>`:`<b class="muted" style="font-size:13px">غير متاح</b>`}</div><div class="tile"><span>صادر</span>${cashOK()?`<b>${money(bal.out)}</b>`:`<b class="muted" style="font-size:13px">غير متاح</b>`}</div></div>`}</div>
    ${r.isNew?'':`<div class="card"><h2>حركات الحساب</h2>${(trs.length||chqs.length)?trs.map(trRow).join('')+chqs.map(chqRow).join(''):'<div class="note">مفيش حركات على الحساب ده.</div>'}</div>
    <button class="btn dng" data-act="bankDel" data-id="${esc(r.id)}">حذف الحساب</button>`}</div>`;
 }
@@ -1736,7 +1764,7 @@ let EX={m:today().slice(0,7)};
 let EXC='',EXN='';
 function expRows(m){
   const rows=[];
-  S.cash.forEach(r=>{
+  if(cashOK())S.cash.forEach(r=>{
     if(r.type!=='out')return;
     if(String(r.date||'').slice(0,7)!==m)return;
     rows.push({src:'خزينة',cat:String(r.cat||''),amount:toNum(r.amount),date:r.date,desc:String(r.desc||''),by:String(r.byName||''),byId:String(r.by||''),id:r.id});
@@ -1760,6 +1788,9 @@ function expMonth(m){
 }
 /* تقرير المصروفات كمستند ورقي بنفس رأس المستند */
 function expDoc(m){
+  if(!cashOK())return `<div class="doc">${docHead('تقرير مصروفات')}
+<div class="d-meta"><span>الشهر: <b>${monthLabel(m)}</b></span><span>تاريخ الإصدار: <b>${fmtDate(today())}</b></span></div>
+<div class="d-foot"><div class="note" style="color:var(--bad)">حركات الخزينة ${NA_TEXT} — التقرير غير متاح لحسابك.</div></div></div>`;
   const d=expMonth(m);
   const rows=d.cats.map(c=>`<tr><td>${esc(c.cat)||'بدون بند'}</td><td class="c">${n(c.count)}</td><td class="c">${c.cz?money(c.cz):''}</td><td class="c">${c.ah?money(c.ah):''}</td><td class="c">${money(c.amount)}</td></tr>`).join('');
   return `<div class="doc">
@@ -1771,19 +1802,26 @@ ${docHead('تقرير مصروفات')}
 </div>`;
 }
 function expView(){
+  if(!cashOK())return bar('المصروفات','','',monthLabel(EX.m))+`<div class="stack">
+   <div class="card"><h2>تقرير المصروفات</h2>
+    <div class="note" style="color:var(--bad)">حركات الخزينة ${NA_TEXT}. التقرير الشهري بيتبني من حركات الخزينة والعهد، فمفيش إجمالي ولا بنود معروضة هنا.</div></div>
+   <button class="btn soft" data-act="newExpCat">+ بند جديد</button></div>`;
   const d=expMonth(EX.m);
   const line=c=>`<button class="row" data-act="openExpCat" data-id="${esc(c.cat)}">
     <div class="r1"><b>${esc(c.cat)||'بدون بند'}</b></div>
     <div class="r3"><span>${dig(c.count)} حركة${(c.cz&&c.ah)?(' · خزينة '+money(c.cz)+' · عهد '+money(c.ah)):(c.ah?' · عهد':' · خزينة')}</span><b>${money(c.amount)}</b></div></button>`;
   return bar('المصروفات','','',monthLabel(EX.m))+`<div class="stack">
+  ${cashOK()?'':`<div class="card"><div class="note" style="color:var(--bad)">حركات الخزينة ${NA_TEXT} — الأرقام اللي تحت من العهد بس.</div></div>`}
   <div class="card"><div class="grid2"><button class="btn soft" data-act="exPrev">الشهر السابق</button><button class="btn soft" data-act="exNext">الشهر التالي</button></div>
    <div style="font-size:28px;font-weight:700;margin-top:12px">${money(d.total)}</div>
    <div class="note">إجمالي مصروف ${monthLabel(EX.m)} · ${dig(d.rows.length)} حركة من الخزينة والعهد</div></div>
   <div class="card"><h2>حسب البند</h2>${d.cats.length?d.cats.map(line).join(''):'<div class="note">لا توجد مصروفات في الشهر ده.</div>'}</div>
-  <div class="btns"><button class="btn pri" data-act="expPdf">ملف PDF</button><button class="btn" data-act="expPrint">طباعة</button></div>
+  <div class="btns">${cashOK()?`<button class="btn pri" data-act="expPdf">ملف PDF</button><button class="btn" data-act="expPrint">طباعة</button>`:`<button class="btn" disabled>ملف PDF (غير متاح)</button>`}</div>
   <button class="btn soft" data-act="newExpCat">+ بند جديد</button></div>`;
 }
 function expCatView(){
+  if(!cashOK())return bar(esc(EXC)||'بدون بند',backBtn('tab','expenses'),monthLabel(EX.m))+`<div class="stack">
+   <div class="card"><div class="note" style="color:var(--bad)">تفاصيل البند بتتبني من حركات الخزينة، وحركات الخزينة ${NA_TEXT}.</div></div></div>`;
   const rows=expRows(EX.m).filter(r=>r.cat===EXC);
   const tot=rows.reduce((s,r)=>s+r.amount,0);
   return bar(esc(EXC)||'بدون بند',backBtn('tab','expenses'),monthLabel(EX.m))+`<div class="stack">
@@ -2534,9 +2572,9 @@ function suppliersInner(){
   const list=S.suppliers.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
   return list.length?list.map(s=>{const b=supBalance(s.id);
     return `<button class="row" data-act="openSup" data-id="${s.id}">
-     <div class="r1"><b>${esc(s.name)||'بدون اسم'}</b>${b.bal>0?'<span class="chip owe">علينا</span>':'<span class="chip ok">مسدد</span>'}</div>
+     <div class="r1"><b>${esc(s.name)||'بدون اسم'}</b>${supChip(b)}</div>
      ${s.phone?`<div class="r2"><bdi>${esc(s.phone)}</bdi></div>`:''}
-     <div class="r3"><span>مشتريات ${money(b.inv)}</span><b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.bal))}</b></div></button>`}).join('')
+     <div class="r3"><span>مشتريات ${money(b.inv)}</span>${b.known?`<b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.bal))}</b>`:`<b class="muted">مدفوعات غير متاحة</b>`}</div></button>`}).join('')
    :`<div class="empty">لا يوجد موردون بعد.<br>اضغط «+ مورد جديد».</div>`;
 }
 function purchasesInner(){
@@ -2604,9 +2642,9 @@ function suppliersView(){
   const body=list.length?list.map(s=>{
     const b=supBalance(s.id);
     return `<button class="row" data-act="openSup" data-id="${s.id}">
-     <div class="r1"><b>${esc(s.name)||'بدون اسم'}</b>${b.bal>0?'<span class="chip owe">علينا</span>':(b.bal<0?'<span class="chip">دفعنا زيادة</span>':'<span class="chip ok">مسدد</span>')}</div>
+     <div class="r1"><b>${esc(s.name)||'بدون اسم'}</b>${supChip(b)}</div>
      ${s.phone?`<div class="r2"><bdi>${esc(s.phone)}</bdi></div>`:''}
-     <div class="r3"><span>مشتريات ${money(b.inv)}</span><b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.bal))}</b></div></button>`;
+     <div class="r3"><span>مشتريات ${money(b.inv)}</span><b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${supBalCell(b)}</b></div></button>`;
   }).join(''):`<div class="empty">لا يوجد موردون بعد.<br>اضغط «+ مورد جديد» لتسجيل أول مورد.</div>`;
   return bar('الموردون',backBtn('tab','stock'),'',dig(list.length)+' مورد')+`<div class="stack"><div class="card">${body}</div></div>
   <button class="fab" data-act="newSup">+ مورد جديد</button>`;
@@ -2830,18 +2868,24 @@ function supplierView(){
     <div class="f"><label for="spno">ملاحظات</label><textarea id="spno" data-sp2="notes" rows="2">${esc(s.notes)}</textarea></div></div>
    ${s.isNew?'':`<div class="card"><h2>الحساب</h2><div class="tiles">
      <div class="tile"><span>مشتريات</span><b>${money(b.inv)}</b></div>
-     <div class="tile"><span>مدفوع</span><b>${money(b.paid)}</b></div>
-     <div class="tile"><span>${b.bal>=0?'علينا':'دفعنا زيادة'}</span><b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.bal))}</b></div></div>
-    <div class="btns"><button class="btn pri" data-act="supPay">دفعة من الخزينة</button><button class="btn" data-act="supStmt">كشف حساب</button><button class="btn soft" data-act="newPur">فاتورة شراء</button></div></div>
+     ${b.known?`<div class="tile"><span>مدفوع</span><b>${money(b.paid)}</b></div>
+     <div class="tile"><span>${b.bal>=0?'علينا':'دفعنا زيادة'}</span><b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.bal))}</b></div>`
+     :`<div class="tile"><span>مدفوع</span><b class="muted" style="font-size:13px">غير متاح</b></div>
+     <div class="tile"><span>المتبقي</span><b class="muted" style="font-size:13px">غير متاح</b></div>`}</div>
+    ${b.known?'':`<div class="note" style="color:var(--bad)">مدفوعات المورد بتتقرا من حركات الخزينة، وحركات الخزينة ${NA_TEXT}.</div>`}
+    <div class="btns">${b.known?'<button class="btn pri" data-act="supPay">دفعة من الخزينة</button>':''}<button class="btn" data-act="supStmt">كشف حساب</button><button class="btn soft" data-act="newPur">فاتورة شراء</button></div></div>
    <div class="card"><h2>المشتريات</h2>${inv.length?inv.map(p=>`<button class="row" data-act="openPur" data-id="${p.id}"><div class="r1"><b>فاتورة ${n(p.no)}</b><span>${money(purTotal(p))}</span></div><div class="r3"><span>${fmtDate(p.date)} · ${dig((p.items||[]).length)} بند</span></div></button>`).join(''):'<div class="note">لا توجد مشتريات من المورد ده.</div>'}</div>
    <button class="btn dng" data-act="supDel">حذف المورد</button>`}
   </div>`;
 }
 function supPayView(){
   const s=SUP,b=supBalance(s.id);
+  if(!b.known)return bar('دفعة لمورد',backBtn('openSup',s.id),'')+`<div class="stack">
+   <div class="card"><h2>${esc(s.name)}</h2>
+    <div class="note" style="color:var(--bad)">المتبقي للمورد بيتحسب من حركات الخزينة، وحركات الخزينة ${NA_TEXT}.</div></div></div>`;
   return bar('دفعة لمورد',backBtn('openSup',s.id),`<button class="btn pri sm" data-act="supPaySave">حفظ</button>`)+`<div class="stack">
    <div class="card"><h2>${esc(s.name)}</h2>
-    <div class="spec"><span>المتبقي للمورد</span><b>${money(b.bal)}</b></div>
+    <div class="spec"><span>المتبقي للمورد</span><b>${moneyNA(b.known?b.bal:null)}</b></div>
     <div class="grid2"><div class="f"><label for="paym">المبلغ</label><input id="paym" class="num" inputmode="decimal" data-pay="amount" value="${esc(PAY.amount)}"></div>
     <div class="f"><label for="payd">التاريخ</label><input id="payd" type="date" data-pay="date" value="${PAY.date}"></div></div>
     <div class="f"><label for="payn">ملاحظة</label><input id="payn" data-pay="note" value="${esc(PAY.note)}" placeholder="نقدي / تحويل / رقم إيصال"></div>
@@ -2870,6 +2914,7 @@ function purView(){
   </div>`;
 }
 function supStmtView(){
+  if(!cashOK())return naCard('كشف حساب المورد');
   const s=SUP,d=supStmtData(s.id,SST.from,SST.to);
   return bar('كشف حساب مورد',backBtn('openSup',s.id),'')+`<div class="stack">
    <div class="card"><div class="grid2"><div class="f"><label for="ssf">من تاريخ</label><input id="ssf" type="date" data-ss="from" value="${SST.from}"></div>
@@ -3106,8 +3151,8 @@ const acts={
   async sWord(d,b){const c=S.customers.find(x=>x.id===ST.cid);if(!c)return;const x=stmtData(c.id,ST.from,ST.to);await exportDocx(stmtDocx(c,x,ST.from,ST.to),`كشف-حساب-${c.name}.docx`,b)},
   qPrint(d,b){const o=saveDraft();if(!o)return;printDoc(quoteDoc(o))},
   sPrint(d,b){const c=S.customers.find(x=>x.id===ST.cid);if(!c)return;const x=stmtData(c.id,ST.from,ST.to);printDoc(stmtDoc(c,x,ST.from,ST.to))},
-  async expPdf(d,b){await exportPdf(expDoc(EX.m),`تقرير-مصروفات-${EX.m}.pdf`,b)},
-  expPrint(d,b){printDoc(expDoc(EX.m))},
+  async expPdf(d,b){if(!cashOK()){toast(NA_TEXT);return}await exportPdf(expDoc(EX.m),`تقرير-مصروفات-${EX.m}.pdf`,b)},
+  expPrint(d,b){if(!cashOK()){toast(NA_TEXT);return}printDoc(expDoc(EX.m))},
   /* ---- warehouse acts ---- */
   stTab(d){WHF.tab=d.id;render()},
   newItem(){IT=newItemObj('');MV=null;go('item')},
@@ -3174,8 +3219,8 @@ const acts={
     if(CON.id)go('contract');else go('contracts')},
   visUndo(d,b){confirmTap(b,()=>{const v=clean(VIS);v.status='pending';v.doneDate='';if(!visPut(v))return;toast('تم إلغاء تسجيل الزيارة');VIS=clean(v);render()})},
   supStmt(){SST={from:'',to:''};go('supstmt')},
-  async ssPdf(d,b){const x=supStmtData(SUP.id,SST.from,SST.to);await exportPdf(supStmtDoc(SUP,x,SST.from,SST.to),'كشف-مورد-'+(SUP.name||'')+'.pdf',b)},
-  ssPrint(){const x=supStmtData(SUP.id,SST.from,SST.to);printDoc(supStmtDoc(SUP,x,SST.from,SST.to))},
+  async ssPdf(d,b){if(!cashOK()){toast(NA_TEXT);return}const x=supStmtData(SUP.id,SST.from,SST.to);await exportPdf(supStmtDoc(SUP,x,SST.from,SST.to),'كشف-مورد-'+(SUP.name||'')+'.pdf',b)},
+  ssPrint(){if(!cashOK()){toast(NA_TEXT);return}const x=supStmtData(SUP.id,SST.from,SST.to);printDoc(supStmtDoc(SUP,x,SST.from,SST.to))},
   newPur(){if(!S.suppliers.length){toast('أضف مورد أولا');return}
     if(!AI().length){toast('أضف أصنافا أولا');return}
     PUR={id:uid(),isNew:true,no:nextPurNo(),date:today(),supplierId:SUP?SUP.id:(S.suppliers[0]||{}).id,whId:(AW()[0]||{}).id||'',note:'',items:[{itemId:'',desc:'',qty:'',cost:''}]};go('purchase')},
