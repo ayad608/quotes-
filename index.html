@@ -367,7 +367,7 @@ function normalize(o){
   const str=v=>typeof v==='string'?v:'';
   const num=v=>toNum(v);
   const arr=v=>Array.isArray(v)?v:[];
-  const out={settings:{...DEFAULTS,...((o&&o.settings&&typeof o.settings==='object')?o.settings:{})},customers:[],quotes:[],ledger:[],cash:[],custody:[],banks:[],transfers:[],cheques:[]};
+  const out={settings:{...DEFAULTS,...((o&&o.settings&&typeof o.settings==='object')?o.settings:{})},customers:[],quotes:[],ledger:[],cash:[],custody:[],suppliers:[],purchases:[],contracts:[],visits:[],banks:[],transfers:[],cheques:[]};
   if(!Array.isArray(out.settings.terms))out.settings.terms=[...DEFAULTS.terms];
   arr(o&&o.customers).forEach((c,i)=>{if(!c||typeof c!=='object')return;
     out.customers.push({id:str(c.id)||autoId('c',i,c),name:str(c.name),phone:str(c.phone),address:str(c.address),notes:str(c.notes)})});
@@ -399,6 +399,13 @@ function normalize(o){
       type:m.type==='out'?'out':'in',qty:num(m.qty),note:str(m.note),ts:num(m.ts)})});
   arr(o&&o.cash).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.cash.push(normCash({...r,id:str(r.id)||autoId('ca',i,r)}))});
   arr(o&&o.custody).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.custody.push(normCustody({...r,id:str(r.id)||autoId('cu',i,r)}))});
+  arr(o&&o.suppliers).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.suppliers.push(normSup({...r,id:str(r.id)||autoId('su',i,r)}))});
+  arr(o&&o.purchases).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.purchases.push(normPur({...r,id:str(r.id)||autoId('pu',i,r)}))});
+  arr(o&&o.contracts).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.contracts.push(normCon({...r,id:str(r.id)||autoId('co',i,r)}))});
+  arr(o&&o.visits).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.visits.push(normVis({...r,id:str(r.id)||autoId('vi',i,r)}))});
+  arr(o&&o.banks).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.banks.push(normBank({...r,id:str(r.id)||autoId('ba',i,r)}))});
+  arr(o&&o.transfers).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.transfers.push(normTr({...r,id:str(r.id)||autoId('tr',i,r)}))});
+  arr(o&&o.cheques).forEach((r,i)=>{if(!r||typeof r!=='object')return;out.cheques.push(normChq({...r,id:str(r.id)||autoId('ch',i,r)}))});
   ['customers','quotes','ledger','warehouses','items','moves'].forEach(col=>{
     const byId={};arr(o&&o[col]).forEach(r=>{if(r&&r.id)byId[r.id]=r});
     out[col].forEach(rec=>{const s2=byId[rec.id]||{};if(s2.by)rec.by=s2.by;if(s2.byName)rec.byName=s2.byName;if(s2.at)rec.at=s2.at;if(s2.archived)rec.archived=true});
@@ -466,6 +473,12 @@ async function pushAll(o){
   for(const col of COLS){for(const r of (o[col]||[]))await FB.api.setDoc(FB.api.doc(FB.db,col,r.id),clean(r))}
   for(const r of (o.cash||[]))await pushRecord('meta',{...clean(r),id:cashKey(r.id)});
   for(const r of (o.custody||[]))await pushRecord('meta',{...clean(r),id:custodyKey(r.id)});
+  /* باقي الأقسام بتتخزن في meta بنفس المفاتيح اللي الشاشات بتكتب بيها */
+  const extra=[['suppliers',supKey],['purchases',purKey],['contracts',conKey],['visits',visKey],
+               ['banks',id=>'bank_'+id],['transfers',id=>'tr_'+id],['cheques',id=>'chq_'+id]];
+  for(const [section,key] of extra){
+    for(const r of (o[section]||[]))await pushRecord('meta',{...clean(r),id:key(r.id)});
+  }
   const st={...o.settings};delete st.id;
   await FB.api.setDoc(FB.api.doc(FB.db,'meta','settings'),st);
   toast('تم رفع النسخة');
@@ -3050,7 +3063,7 @@ async function restoreFromFile(file){
     if(!o||typeof o!=='object')throw new Error('bad');
     const cloudEmpty=!S.quotes.length&&!S.customers.length&&!S.items.length&&!S.moves.length&&!S.ledger.length;
     if(CLOUD&&!isOwner()&&!cloudEmpty){toast('الاسترجاع الكامل متاح لحساب المالك فقط');return}
-    const known=['customers','quotes','ledger','warehouses','items','cash','custody'].filter(k=>Array.isArray(o[k])).length;
+    const known=['customers','quotes','ledger','warehouses','items','cash','custody','suppliers','purchases','contracts','visits','banks','transfers','cheques'].filter(k=>Array.isArray(o[k])).length;
     if(!known)throw new Error('bad');
     S=normalize(o);
     if(!lsSave())throw new Error('save');
