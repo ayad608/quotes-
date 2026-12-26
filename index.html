@@ -280,6 +280,22 @@ input:focus,select:focus,textarea:focus{background:var(--surface);border-color:v
 .loginbrand{text-align:center;font-size:12.5px;color:var(--muted);font-weight:600;margin:-4px 0 6px;letter-spacing:.3px}
 .seg.seg2{display:grid;grid-template-columns:1fr 1fr;gap:4px;overflow:visible}
 .seg.seg2 button{flex:none;white-space:normal;min-height:40px;padding:3px 8px;line-height:1.25}
+/* ===== المتجر: نشر الأصناف على موقع الشركة ===== */
+.row.itemrow{display:block;padding:0;overflow:hidden}
+.row.itemrow .open{display:block;width:100%;background:none;border:0;padding:14px 16px 10px;text-align:start;cursor:pointer;color:inherit;font:inherit}
+.rowpub{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 14px 11px;border-top:1px solid var(--line)}
+.rowpub .pst{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.rowpub .pst.on{color:var(--good);font-weight:700}
+.rowpub .pst svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.swrow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.swrow .t{font-weight:600;font-size:14.5px}
+.swrow .s{font-size:12px;color:var(--muted);margin-top:2px}
+.sw{position:relative;display:inline-block;width:46px;height:27px;flex:0 0 auto}
+.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;background:#c9d6e2;border-radius:99px;transition:.15s;cursor:pointer}
+.sw i::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:21px;height:21px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw input:checked + i{background:var(--good)}
+.sw input:checked + i::after{inset-inline-start:22px}
 </style>
 
 </head><body>
@@ -818,7 +834,10 @@ async function cloudDel(col,id){
 }
 function addMove(m){
   const rec={id:uid(),date:today(),type:'in',qty:0,note:'',ts:Date.now(),...m};
-  return put('moves',rec);
+  const ok=put('moves',rec);
+  const it=itemById(rec.itemId);
+  if(ok&&it&&it.store){dirty();storeQueue(it)}
+  return ok;
 }
 let FORCE_MIG=false;
 function localCounts(){const L=LOCAL_SNAP||{};const c=k=>(L[k]||[]).length;return {q:c('quotes'),c:c('customers'),l:c('ledger'),i:c('items'),m:c('moves')}}
@@ -2708,7 +2727,7 @@ function stockView(){
   const t=WHF.tab;if(t==='log')return logView();
   return bar('المخازن','','',dig(AI().length)+' صنف · '+dig(AW().length)+' مخزن')+`<div class="stack">
   <div class="seg">${[['items','الأصناف'],['whs','المخازن'],['bal','الأرصدة'],['log','الحركات'],['sup','الموردون'],['pur','المشتريات']].map(([k,l])=>`<button data-act="stTab" data-id="${k}" class="${t===k?'on':''}">${l}</button>`).join('')}</div>
-  ${t==='items'?`<div class="btns"><button class="btn pri" data-act="goScan">مسح باركود</button><button class="btn" data-act="goLabels">ملصقات</button></div><input id="ssearch" type="search" placeholder="بحث بالاسم أو الكود" value="${esc(WHF.q)}"><div id="slist" class="stack" style="padding:0"></div>`:''}
+  ${t==='items'?`<div class="btns"><button class="btn pri" data-act="goScan">مسح باركود</button><button class="btn" data-act="goLabels">ملصقات</button><button class="btn" data-act="storeRebuild">تحديث المتجر</button></div><input id="ssearch" type="search" placeholder="بحث بالاسم أو الكود" value="${esc(WHF.q)}"><div id="slist" class="stack" style="padding:0"></div>`:''}
   ${t==='whs'?whsHTML():''}
   ${t==='bal'?balHTML():''}
   ${t==='sup'?suppliersInner():''}
@@ -2718,13 +2737,51 @@ function stockView(){
 function itemRow(it){
   const ph=(it.photos&&it.photos[0])||'';
   const q=qAll(it),low=toNum(it.minQty)>0&&q<=toNum(it.minQty);
-  return `<button class="row" data-act="openItem" data-id="${it.id}"><div class="irow">
+  const on=!!it.store;
+  return `<div class="row itemrow"><button class="open" data-act="openItem" data-id="${it.id}"><div class="irow">
    ${ph?`<img class="thumb" data-photo="${esc(ph)}" alt="">`:'<div class="thumb ph">لا صورة</div>'}
    <div class="body"><div class="nm">${esc(it.name)||'بدون اسم'}</div>
     <div class="mt">${it.code?`<bdi>${esc(it.code)}</bdi>`:''}<span class="chip">${CATS[it.cat]||'صنف'}</span>${low?'<span class="chip owe">تحت الحد</span>':''}</div>
     <div class="pr">${toNum(it.price)?money(it.price):'بدون سعر'}</div></div>
-   <div class="qty"><b>${n(q)}</b><span>${esc(it.unit||'')}</span></div></div></button>`;
+   <div class="qty"><b>${n(q)}</b><span>${esc(it.unit||'')}</span></div></div></button>
+   <div class="rowpub"><span class="pst${on?' on':''}">${STORE_ICO}${on?'منشور في المتجر':'مش منشور في المتجر'}</span>
+    <button class="btn sm${on?'':' pri'}" data-act="${on?'storeOff':'storeOn'}" data-id="${it.id}">${on?'إلغاء النشر':'نشر في المتجر'}</button></div></div>`;
 }
+/* ============ المتجر: نشر الصنف على موقع الشركة ============
+   بنكتب مستند واحد في مجموعة store فيه الاسم والكود والمواصفات والصورة والتوفر.
+   مفيش سعر ولا كمية ولا تكلفة ولا رقم مسلسل — دي بتفضل في البرنامج. */
+const STORE_COL='store';
+const STORE_ICO='<svg viewBox="0 0 24 24"><path d="M4 8h16l-1.2 11.2a2 2 0 0 1-2 1.8H7.2a2 2 0 0 1-2-1.8L4 8zM8.5 8V6a3.5 3.5 0 1 1 7 0v2"/></svg>';
+function storeCond(it){return it.cat==='chiller'?String((it.chiller||{}).condition||''):''}
+function storeDoc(it,thumb){
+  const sp=specRows(it).filter(r=>r[0]!=='الرقم المسلسل');
+  return {name:String(it.name||'').trim(),code:String(it.code||''),cat:String(it.cat||'other'),
+    unit:String(it.unit||''),cond:storeCond(it),
+    specsK:sp.map(r=>r[0]),specsV:sp.map(r=>r[1]),
+    avail:qAll(it)>0,thumb:thumb||'',n:(it.photos||[]).length,
+    at:Date.now(),by:FB.uid,byName:meName()};
+}
+async function storeThumb(pid){
+  if(!pid)return '';
+  try{const p=await PH.get(pid);if(p&&(p.thumb||p.full))return 'data:image/jpeg;base64,'+await toB64(p.thumb||p.full)}catch(e){}
+  try{const snap=await FB.api.getDoc(FB.api.doc(FB.db,'photos',pid+'_t'));if(snap.exists()){const d=String(snap.data().data||'');if(d)return 'data:image/jpeg;base64,'+d}}catch(e){}
+  return '';
+}
+async function storePush(it,silent){
+  if(localOnly()){if(!silent)toast('المتجر محتاج نت');return false}
+  const thumb=await storeThumb((it.photos||[])[0]||'');
+  try{await FB.api.setDoc(FB.api.doc(FB.db,STORE_COL,it.id),storeDoc(it,thumb))}
+  catch(e){console.error('store push',e);toast('تعذر النشر في المتجر. اتأكد من النت وحاول تاني.');return false}
+  if(!silent)toast(thumb?'تم النشر في المتجر':'تم النشر، بس الصنف من غير صورة');
+  return true;
+}
+async function storeDrop(it,silent){
+  if(localOnly())return false;
+  try{await FB.api.deleteDoc(FB.api.doc(FB.db,STORE_COL,it.id));return true}
+  catch(e){console.error('store drop',e);if(!silent)toast('تعذر إلغاء النشر. اتأكد من النت وحاول تاني.');return false}
+}
+const storeT={};
+function storeQueue(it){clearTimeout(storeT[it.id]);storeT[it.id]=setTimeout(()=>storePush(it,true),700)}
 function suppliersInner(){
   const list=S.suppliers.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
   return list.length?list.map(s=>{const b=supBalance(s.id);
@@ -3152,6 +3209,10 @@ function itemView(){
    <div class="f"><label for="iprice">سعر البيع</label><input id="iprice" class="num" inputmode="decimal" data-it="price" value="${esc(it.price)}"></div>
    <div class="f"><label for="imin">حد أدنى</label><input id="imin" class="num" inputmode="decimal" data-it="minQty" value="${esc(it.minQty)}"></div></div>
    <div class="f"><label for="icost">تكلفة الصنف (بتتحدّث لوحدها من فواتير الشراء)</label><input id="icost" class="num" inputmode="decimal" data-it="cost" value="${esc(it.cost)}"></div></div>
+  <div class="card"><h2>المتجر</h2>
+   <div class="swrow"><div><div class="t">نشر في المتجر</div><div class="s">يظهر في متجر الموقع بمواصفاته وصوره، من غير سعر.</div></div>
+    <label class="sw"><input type="checkbox" data-storetog="1" ${it.store?'checked':''}><i></i></label></div>
+   <div class="note">${it.store?'منشور دلوقتي. أي تعديل بتحفظه بيتحدّث في الموقع لوحده.':'مش منشور. لما تشغّله وتحفظ، الصنف يظهر في متجر الموقع.'} الطلب بيجيلك على واتساب <bdi dir="ltr">0102 470 0495</bdi> مع اسم الصنف وكوده.</div></div>
   ${codeCard(it)}
   ${it.cat==='chiller'?`<div class="card"><h2>بيانات الشيلر</h2>
    <div class="grid2"><div class="f"><label for="cbr">الماركة</label><input id="cbr" data-sp="brand" value="${esc(it.chiller.brand)}"></div>
@@ -3209,7 +3270,7 @@ function movesOf(id){return S.moves.filter(m=>m.itemId===id).sort((a,b)=>b.date.
 /* ============ warehouse: model ops ============ */
 function newItemObj(whId){
   const q={};if(whId)q[whId]='';
-  return {id:uid(),code:'',name:'',cat:'chiller',unit:'قطعة',price:'',minQty:'',photos:[],
+  return {id:uid(),code:'',name:'',cat:'chiller',unit:'قطعة',price:'',minQty:'',photos:[],store:false,
     chiller:{brand:'',model:'',serial:'',capacity:'',refrigerant:'',power:'',compressor:'',condition:'',year:''},
     part:{partNo:'',brand:'',fits:'',origin:''},notes:'',isNew:true,_q:q};
 }
@@ -3315,6 +3376,18 @@ const acts={
   newItem(){IT=newItemObj('');MV=null;go('item')},
   newItemHere(){IT=newItemObj(WH?WH.id:'');MV=null;go('item')},
   openItem(d){const it=itemById(d.id);if(!it)return;IT=clean(it);IT._q={};MV=null;go('item')},
+  async storeOn(d){const it=itemById(d.id);if(!it)return;
+    const ok=await storePush(it);
+    if(!ok)return;
+    it.store=true;put('items',it);render()},
+  async storeOff(d){const it=itemById(d.id);if(!it)return;
+    const ok=await storeDrop(it);
+    if(!ok)return;
+    it.store=false;put('items',it);render()},
+  async storeRebuild(){const list=AI().filter(x=>x.store);if(!list.length){toast('مفيش أصناف منشورة');return}
+    toast('جاري تحديث المتجر…');
+    let ok=0;for(const it of list){if(await storePush(it,true))ok++}
+    toast('اتحدّث '+dig(ok)+' صنف في المتجر')},
   iSave(){if(!IT.name.trim()){toast('اكتب اسم الصنف');return}
     const ck=codeKey(IT.code);if(ck&&AI().some(x=>x.id!==IT.id&&codeKey(x.code)===ck)){toast('الكود ده مستخدم لصنف تاني');return}
     const adj=IT._q||{};
@@ -3323,8 +3396,9 @@ const acts={
     const o=clean(IT);delete o.isNew;delete o._q;
     o.price=toNum(o.price);o.minQty=toNum(o.minQty);
     if(!put('items',o))return;
+    if(o.store)storeQueue(o);else storeDrop(o,true);
     dirty();IT.isNew=false;IT._q={};toast('تم حفظ الصنف');render()},
-  iDel(d,b){confirmTap(b,()=>{const o=clean(IT);delete o._q;delete o.isNew;o.archived=true;if(!put('items',o))return;toast('تم أرشفة الصنف، وحركاته محفوظة');dirty();go('stock')})},
+  iDel(d,b){confirmTap(b,()=>{const o=clean(IT);delete o._q;delete o.isNew;o.archived=true;if(!put('items',o))return;storeDrop(o,true);toast('تم أرشفة الصنف، وحركاته محفوظة');dirty();go('stock')})},
   addPhotos(){$('#photofile').click()},
   delPhoto(d,b){confirmTap(b,()=>{dropPhoto(d.id)})},
   shareImg(d,b){shareItemImage(IT,b)},
@@ -3607,6 +3681,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const t=e.target;
+  if(t.dataset.storetog){if(IT){IT.store=!!t.checked;render()}return}
   if(t.id==='cust'){const c=S.customers.find(x=>x.id===t.value);D.customerId=c?c.id:'';if(c){D.customerName=c.name;$('#cname').value=c.name}refreshPreview();return}
   if(t.dataset.f==='status'||t.dataset.f==='date'){D[t.dataset.f]=t.value;refreshPreview()}
   if(t.id==='importfile'&&t.files[0]){restoreFromFile(t.files[0]);t.value='';return}
