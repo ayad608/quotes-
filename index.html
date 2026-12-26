@@ -278,6 +278,8 @@ input:focus,select:focus,textarea:focus{background:var(--surface);border-color:v
 /* شاشة الدخول */
 .loginhd{display:block;width:210px;max-width:78%;height:auto;margin:4px auto 10px}
 .loginbrand{text-align:center;font-size:12.5px;color:var(--muted);font-weight:600;margin:-4px 0 6px;letter-spacing:.3px}
+.seg.seg2{display:grid;grid-template-columns:1fr 1fr;gap:4px;overflow:visible}
+.seg.seg2 button{flex:none;white-space:normal;min-height:40px;padding:3px 8px;line-height:1.25}
 </style>
 
 </head><body>
@@ -563,7 +565,18 @@ function addExpCat(name){
   const a=expCats();
   const hit=a.find(x=>String(x).toLowerCase()===n.toLowerCase());
   if(hit)return hit;
-  a.push(n);S.settings.expCats=a;saveSettings();return n;
+  a.push(n);S.settings.expCats=a;saveSettings();cuPushCats();return n;
+}
+/* قايمة البنود بتتحدّث على العهد اللي لسه مفتوحة، عشان برنامج الموظف يقراها من العهدة نفسها */
+function cuPushCats(){
+  if(localOnly()||!FB.db)return;
+  const cats=expCats();
+  (S.custody||[]).forEach(r=>{
+    if(!r||!r.id||String(r.returned||''))return;
+    if(Array.isArray(r.cats)&&r.cats.join('|')===cats.join('|'))return;
+    r.cats=cats.slice();
+    try{FB.api.setDoc(FB.api.doc(FB.db,'custody',r.id),{cats:cats.slice()},{merge:true}).catch(()=>{})}catch(e){}
+  });
 }
 function cashPut(rec){
   const r=normCash(clean(rec));r.by=r.by||FB.uid;r.byName=r.byName||meName();r.at=r.at||Date.now();
@@ -583,7 +596,7 @@ function custodyMirror(r){
     settle:r.settle||'',settleNote:r.settleNote||'',settleAt:toNum(r.settleAt)||0,
     settleBy:r.settleBy||'',settleByName:r.settleByName||'',
     by:r.by||FB.uid,byName:r.byName||meName(),at:toNum(r.at)||Date.now(),
-    cashId:r.id,src:'quotes'});
+    cashId:r.id,src:'quotes',cats:expCats()});
   return FB.api.setDoc(FB.api.doc(FB.db,'custody',r.id),doc,{merge:true});
 }
 /* العهدة اللي ليها قيمة بتحجز حركة خروج في الخزينة باسم اللي سجلها */
@@ -1632,7 +1645,7 @@ function cuSettleBtns(r){
   const k=cuSettle(r);
   const btns=[['salary','خصم من المرتب'],['advance','سلفة'],['purchase','مشتريات'],['','سيبها معلقة']]
     .map(([kk,ll])=>`<button data-act="cuSettleRec" data-id="${esc(r.id)}" data-k="${kk}" class="${k===kk?'on':''}">${ll}</button>`).join('');
-  return `<div class="seg">${btns}</div>`+(k
+  return `<div class="seg seg2">${btns}</div>`+(k
     ? `<div class="note">التسوية: ${esc(CU_SETTLE[k])}${cuSettleBy(r)?' — '+esc(cuSettleBy(r)):''}</div>`
     : `<div class="note">المتبقي ${money(cuRemain(r))} لسه غير مسوى — معلّق على الموظف لحد ما تحدد.</div>`);
 }
@@ -1715,7 +1728,7 @@ function cuSettleBox(r){
   const CAP=10,rows=all.slice(-CAP),hidden=Math.max(0,all.length-CAP);
   return `<div class="card"><h2>حساب العهدة</h2>
    <div class="tiles"><div class="tile"><span>القيمة</span><b>${money(v)}</b></div><div class="tile"><span>اتصرف</span><b>${money(sp)}</b></div><div class="tile"><span>المتبقي</span><b>${money(rem)}</b></div></div>
-   ${rows.length?'<div class="note">المصاريف اللي سجّلها الموظف:</div>'+cuMoreNote(hidden)+rows.map(e=>`<div class="item"><div class="top"><b>${esc(e.desc||'مصروف')}</b><b>${money(toNum(e.amount))}</b></div><div class="note">${fmtDate(e.date)}${e.byName?' · '+esc(e.byName):''}</div></div>`).join(''):''}
+   ${rows.length?'<div class="note">المصاريف اللي سجّلها الموظف:</div>'+cuMoreNote(hidden)+rows.map(e=>`<div class="item"><div class="top"><b>${esc(e.cat||e.desc||'مصروف')}${e.cat&&e.desc?' — '+esc(e.desc):''}</b><b>${money(toNum(e.amount))}</b></div><div class="note">${fmtDate(e.date)}${e.byName?' · '+esc(e.byName):''}</div></div>`).join(''):''}
    ${rem>0?`<div class="f"><label>تسوية المتبقي</label>${cuSettleBtns(r)}</div>`:(v>0?'<div class="note">العهدة اتصرفت بالكامل.</div>':'')}
   </div>`;
 }
