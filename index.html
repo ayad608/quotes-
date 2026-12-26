@@ -1918,15 +1918,18 @@ let EX={m:today().slice(0,7)};
 let EXC='',EXN='';
 function expRows(m){
   const rows=[];
+  const catOf=r=>String(r.cat||'')||'بدون بند';
   if(cashOK())S.cash.forEach(r=>{
     if(r.type!=='out')return;
+    /* حركة الخزينة اللي العهدة بتعملها لنفسها مش مصروف تاني: العهدة بتتحسب مرة واحدة من سطرها اللي تحت */
+    if((S.custody||[]).some(x=>x&&x.id===r.id))return;
     if(String(r.date||'').slice(0,7)!==m)return;
-    rows.push({src:'خزينة',cat:String(r.cat||''),amount:toNum(r.amount),date:r.date,desc:String(r.desc||''),by:String(r.byName||''),byId:String(r.by||''),id:r.id});
+    rows.push({src:'خزينة',cat:catOf(r),amount:toNum(r.amount),date:r.date,desc:String(r.desc||''),by:String(r.byName||''),byId:String(r.by||''),id:r.id});
   });
   S.custody.forEach(r=>{
     const v=toNum(r.value);if(!v)return;
     if(String(r.date||'').slice(0,7)!==m)return;
-    rows.push({src:'عهد',cat:String(r.cat||''),amount:v,date:r.date,desc:String(r.name||'')+(toNum(r.qty)>1?' ×'+n(r.qty):''),by:String(r.byName||''),byId:String(r.by||''),id:r.id});
+    rows.push({src:'عهد',cat:catOf(r),amount:v,date:r.date,desc:String(r.name||'')+(toNum(r.qty)>1?' ×'+n(r.qty):''),by:String(r.byName||''),byId:String(r.by||''),id:r.id});
   });
   return rows.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
 }
