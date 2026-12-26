@@ -762,6 +762,10 @@ function startSync(){
   FB.api.onSnapshot(FB.api.collection(FB.db,'custody_expenses'),snap=>{
     CUEXP=snap.docs.map(d=>({id:d.id,...(d.data()||{})}));softRender();
   },()=>{CUEXP=[]});
+  // مستندات العهد المشتركة: قرار التسوية اللي بيتكتب من برنامج المرتبات بياخد الأولوية
+  FB.api.onSnapshot(FB.api.collection(FB.db,'custody'),snap=>{
+    CUDOC={};snap.docs.forEach(d=>{CUDOC[d.id]=d.data()||{}});softRender();
+  },()=>{CUDOC={}});
   if(isOwner()){
     FB.api.onSnapshot(FB.api.collection(FB.db,'users'),snap=>{
       S.users=snap.docs.map(d=>{const v=d.data()||{};return {uid:d.id,name:String(v.name||''),email:String(v.email||''),role:String(v.role||''),active:v.active!==false}});
@@ -1560,6 +1564,7 @@ let CU=null;
 const CUF={t:'',v:'emp'};let CUE='';
 let STAFF=[];      // قايمة الموظفين من برنامج الحضور والمرتبات
 let CUEXP=[];      // مصاريف العهد اللي الموظف بيسجلها بنفسه من برنامجه
+let CUDOC={};      // مستندات العهد المشتركة — قرار التسوية اللي بيتكتب من برنامج المرتبات
 const CU_SETTLE={salary:'خصم من المرتب',advance:'سلفة',purchase:'مشتريات'};
 function empKey(v){const t=String(v||'').replace(/\s+/g,' ').trim();return t?t.toLowerCase():'__none'}
 function empDisplay(v){return String(v||'').replace(/\s+/g,' ').trim()||'بدون موظف'}
@@ -1589,7 +1594,21 @@ function cuExpFor(cid){return (CUEXP||[]).filter(e=>e&&e.custodyId===cid)}
 function cuSpent(cid){return cuExpFor(cid).reduce((a,e)=>a+toNum(e.amount),0)}
 function cuValue(r){return toNum(r&&r.value)}
 function cuRemain(r){return Math.max(0,cuValue(r)-cuSpent(r&&r.id))}
-function cuSettle(r){const k=String((r&&r.settle)||'');return CU_SETTLE[k]?k:''}
+/* قرار التسوية: اللي مكتوب على مستند العهدة المشترك بياخد الأولوية (بيتكتب من هنا أو من برنامج المرتبات) */
+function cuSettle(r){
+  const doc=CUDOC[String((r&&r.id)||'')]||null;
+  const k=(doc&&typeof doc.settle==='string')?doc.settle:String((r&&r.settle)||'');
+  return CU_SETTLE[k]?k:'';
+}
+function cuSettleBy(r){
+  const doc=CUDOC[String((r&&r.id)||'')]||null;
+  return String((doc&&typeof doc.settle==='string'?doc.settleByName:'')||(r&&r.settleByName)||'');
+}
+function cuWithDecision(r){
+  const doc=CUDOC[String((r&&r.id)||'')]||{};
+  return {...r,settle:cuSettle(r),settleByName:cuSettleBy(r),
+    settleAt:toNum(doc.settleAt)||toNum(r.settleAt)||0,settleBy:String(doc.settleBy||r.settleBy||'')};
+}
 function cuName(r){return r.empUid?(staffName(r.empUid)||empDisplay(r.emp)):empDisplay(r.emp)}
 function cuGroupKey(r){return r.empUid?('u:'+r.empUid):empKey(r.emp)}
 function custodyEmpGroups(){
@@ -1614,7 +1633,7 @@ function cuSettleBtns(r){
   const btns=[['salary','خصم من المرتب'],['advance','سلفة'],['purchase','مشتريات'],['','سيبها معلقة']]
     .map(([kk,ll])=>`<button data-act="cuSettleRec" data-id="${esc(r.id)}" data-k="${kk}" class="${k===kk?'on':''}">${ll}</button>`).join('');
   return `<div class="seg">${btns}</div>`+(k
-    ? `<div class="note">التسوية: ${esc(CU_SETTLE[k])}${r.settleByName?' — '+esc(r.settleByName):''}</div>`
+    ? `<div class="note">التسوية: ${esc(CU_SETTLE[k])}${cuSettleBy(r)?' — '+esc(cuSettleBy(r)):''}</div>`
     : `<div class="note">المتبقي ${money(cuRemain(r))} لسه غير مسوى — معلّق على الموظف لحد ما تحدد.</div>`);
 }
 function custodyRow(r){
@@ -1655,7 +1674,7 @@ function custodyView(){
 function custodyEmpView(){
   const g=custodyEmpGroups().find(x=>x.key===CUE)||{name:'بدون موظف',out:0,back:0,total:0,remain:0,pending:0};
   const rows=S.custody.filter(r=>cuGroupKey(r)===CUE).sort((a,b)=>String(b.date).localeCompare(String(a.date))||(b.at||0)-(a.at||0));
-  return bar(esc(g.name),backBtn('tab','custody'),'',dig(g.out)+' في العهدة · '+(g.pending>0?'غير مسوى '+money(g.pending):dig(g.back)+' رجعت'))+`<div class="stack">
+  return bar(esc(g.name),backBtn('tab','custody'),'',dig(g.out)+' في العهدة · '+(g.pending>0?'غير مسوى '+money(g.pending):(g.back?dig(g.back)+' رجعت':'مسوّى')))+`<div class="stack">
   <div class="card"><h2>عهد ${esc(g.name)}</h2>${rows.length?rows.map(r=>custodyRow(r)+(cuRemain(r)>0?`<div style="padding:0 2px 12px">${cuSettleBtns(r)}</div>`:'')).join(''):'<div class="note">لا توجد عهد لهذا الموظف.</div>'}</div>
   <button class="btn soft" data-act="newCustodyFor">+ عهد جديد لهذا الموظف</button></div>`;
 }
@@ -1687,14 +1706,16 @@ function cuRecord(){
     settleBy:k?(CU.settleBy||FB.uid):'',settleByName:k?(CU.settleByName||meName()):'',
     by:CU.by||FB.uid,byName:CU.byName||meName(),at:CU.at||Date.now()};
 }
+function cuMoreNote(hidden){return hidden>0?`<div class="note">+${dig(hidden)} مصروف قبل كده</div>`:''}
 function cuSettleBox(r){
   if(!r.id)return '';
   const v=cuValue(r),sp=cuSpent(r.id),rem=cuRemain(r),ex=cuExpFor(r.id);
   if(!(v>0)&&!ex.length)return '';
-  const rows=ex.slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
+  const all=ex.slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
+  const CAP=10,rows=all.slice(-CAP),hidden=Math.max(0,all.length-CAP);
   return `<div class="card"><h2>حساب العهدة</h2>
    <div class="tiles"><div class="tile"><span>القيمة</span><b>${money(v)}</b></div><div class="tile"><span>اتصرف</span><b>${money(sp)}</b></div><div class="tile"><span>المتبقي</span><b>${money(rem)}</b></div></div>
-   ${rows.length?'<div class="note">المصاريف اللي سجّلها الموظف:</div>'+rows.map(e=>`<div class="item"><div class="top"><b>${esc(e.desc||'مصروف')}</b><b>${money(toNum(e.amount))}</b></div><div class="note">${fmtDate(e.date)}${e.byName?' · '+esc(e.byName):''}</div></div>`).join(''):''}
+   ${rows.length?'<div class="note">المصاريف اللي سجّلها الموظف:</div>'+cuMoreNote(hidden)+rows.map(e=>`<div class="item"><div class="top"><b>${esc(e.desc||'مصروف')}</b><b>${money(toNum(e.amount))}</b></div><div class="note">${fmtDate(e.date)}${e.byName?' · '+esc(e.byName):''}</div></div>`).join(''):''}
    ${rem>0?`<div class="f"><label>تسوية المتبقي</label>${cuSettleBtns(r)}</div>`:(v>0?'<div class="note">العهدة اتصرفت بالكامل.</div>':'')}
   </div>`;
 }
@@ -3493,7 +3514,7 @@ const acts={
     if(!cashPut(rec))return;CA=null;toast('تم تسجيل الحركة');go('cash')},
   caDel(d,b){confirmTap(b,()=>{cashDel(d.id);CA=null;toast('تم حذف الحركة');go('cash')})},
   newCustody(){CU={name:'',qty:1,unit:'',emp:'',date:today(),returned:'',notes:'',value:'',cat:(expCats().indexOf('العدد')>=0?'العدد':'')};go('custodyedit')},
-  openCustody(d){const r=S.custody.find(x=>x.id===d.id);if(!r)return;CU=clean(r);go('custodyedit')},
+  openCustody(d){const r=S.custody.find(x=>x.id===d.id);if(!r)return;CU=clean(cuWithDecision(r));go('custodyedit')},
   cuf(d){CUF.t=d.id;render()},
   permToggle(d){const uid=String(d.id||''),sec=String(d.sec||'');if(!uid||!sec)return;
     const cur=permOf(uid).slice();const i=cur.indexOf(sec);if(i<0)cur.push(sec);else cur.splice(i,1);
