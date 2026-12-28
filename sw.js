@@ -1,4 +1,4 @@
-const C='quotes-v45';
+const C='quotes-v46';
 const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./vendor/firebase-app.js','./vendor/firebase-auth.js','./vendor/firebase-firestore.js','./vendor/JsBarcode.all.min.js','./vendor/qrcode.js','./vendor/jsQR.js'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(CORE).catch(()=>{})))});
 self.addEventListener('activate',e=>e.waitUntil(
@@ -8,6 +8,7 @@ self.addEventListener('fetch',e=>{
   if(req.method!=='GET')return;
   let u;try{u=new URL(req.url)}catch(err){return}
   if(u.origin!==self.location.origin)return;
+  if(u.pathname.indexOf('version.json')>=0)return;   // ملف النسخة للشبكة دايمًا — الكاش بيقفل التحديث
   const isDoc=req.mode==='navigate'||(req.headers.get('accept')||'').indexOf('text/html')>=0;
   if(isDoc){
     e.respondWith(fetch(req).then(r=>{const cp=r.clone();caches.open(C).then(c=>c.put('./index.html',cp));return r})
