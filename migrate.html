@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ترحيل البيانات — الوطنية</title>
+<style>
+:root{--bg:#0f1720;--card:#16212c;--ink:#eaf1f6;--mut:#9fb2c1;--acc:#2f9e6f;--warn:#c8892f;--err:#c0453f;--line:#243342}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;padding:16px;line-height:1.6}
+h1{font-size:19px;margin:8px 0 4px}
+p{color:var(--mut);margin:6px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+input,button{font:inherit;width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0d151d;color:var(--ink);margin:6px 0}
+button{background:var(--acc);border:0;color:#04120b;font-weight:700}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink);font-weight:400}
+button:disabled{opacity:.5}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:5px 4px;border-bottom:1px solid var(--line)}
+td.n{text-align:left;font-variant-numeric:tabular-nums}
+.log{font-size:12px;color:var(--mut);max-height:34vh;overflow:auto;white-space:pre-wrap;background:#0b131a;border-radius:10px;padding:10px;margin-top:8px}
+.big{font-size:15px;font-weight:700}
+.ok{color:#5ad39b}.bad{color:var(--err)}.wn{color:var(--warn)}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>ترحيل البيانات لشركة واحدة</h1>
+<p>الصفحة دي بتنقل بيانات الوطنية الحالية لجوه «الشركة» الجديدة في نفس قاعدة البيانات. بتشتغل مرة واحدة، ولو وقفت بتكمل من مكانها.</p>
+
+<div class="card" id="authCard">
+  <div class="big">ادخل بحساب المالك</div>
+  <input id="email" type="email" placeholder="البريد الإلكتروني" autocomplete="username" dir="ltr">
+  <input id="pw" type="password" placeholder="كلمة المرور" autocomplete="current-password" dir="ltr">
+  <button id="loginBtn">دخول</button>
+  <p id="authErr" class="bad"></p>
+</div>
+
+<div class="card hide" id="mainCard">
+  <div class="big" id="who"></div>
+  <p id="state"></p>
+  <div id="counts"></div>
+  <button id="runBtn" class="hide">ابدأ الترحيل</button>
+  <button id="verifyBtn" class="hide ghost">تحقق من الأعداد</button>
+  <div class="log hide" id="log"></div>
+</div>
+
+<script type="module">
+const CFG={apiKey:"AIzaSyAYHmXRlsIWDQcXl0guPznWPHzWSyTHeG0",authDomain:"quotes-nr.firebaseapp.com",projectId:"quotes-nr",storageBucket:"quotes-nr.firebasestorage.app",messagingSenderId:"300977193201",appId:"1:300977193201:web:f819e27e474548151b2950c"};
+const SDK='https://www.gstatic.com/firebasejs/10.12.2/';
+const CID='nrc';
+const $=s=>document.querySelector(s);
+const LS='mc-migrate-v1';
+let A=null,DB=null,api=null,me=null,companyName='الوطنية للتبريد والتكييف';
+let st={col:0,lastId:'',copied:{},failed:[]};
+
+const LEGACY=['customers','quotes','ledger','warehouses','items','moves','cash','custody','custody_expenses','transfers','photos','store','staff_requests','attendance','advances','chat','tasks','sites','reports','expenseReports'];
+const ALLSECTIONS=['quotes','stock','cash','custody','banks','expenses','customers','contracts'];
+const RECORDS=/^(sup|pur|bank|chq|con|vis|sig)_/;
+const LEGACY_META=/^(users_index|migr2|cash_|cust_|custody_|perm_)/;
+
+function log(t,cls){const el=$('#log');el.classList.remove('hide');el.innerHTML+=(cls?'<span class="'+cls+'">':'<span>')+String(t)+'</span>\n';el.scrollTop=el.scrollHeight}
+function save(){try{localStorage.setItem(LS,JSON.stringify(st))}catch(e){}}
+function load(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o&&o.col!=null)st=o}catch(e){}}
+function pageSize(c){return c==='photos'?20:100}
+
+async function init(){
+  const [appM,auM,fsM]=await Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-auth.js'),import(SDK+'firebase-firestore.js')]);
+  const app=appM.initializeApp(CFG);
+  A=auM.getAuth(app); DB=fsM.getFirestore(app);
+  api={doc:fsM.doc,getDoc:fsM.getDoc,setDoc:fsM.setDoc,collection:fsM.collection,getDocs:fsM.getDocs,
+       query:fsM.query,orderBy:fsM.orderBy,startAfter:fsM.startAfter,limit:fsM.limit,serverTimestamp:fsM.serverTimestamp,
+       documentId:fsM.documentId,getCountFromServer:fsM.getCountFromServer,
+       signIn:auM.signInWithEmailAndPassword,onAuth:auM.onAuthStateChanged};
+  api.onAuth(A,u=>{ if(u){open(u)} else {$('#authCard').classList.remove('hide');$('#mainCard').classList.add('hide')} });
+}
+
+$('#loginBtn').onclick=async()=>{
+  const email=$('#email').value.trim(),pw=$('#pw').value;
+  $('#authErr').textContent='';$('#loginBtn').disabled=true;
+  try{await api.signIn(A,email,pw)}catch(e){$('#authErr').textContent=errText(e)}
+  $('#loginBtn').disabled=false;
+};
+function errText(e){
+  const c=String((e&&e.code)||'');
+  if(c.includes('invalid-credential')||c.includes('wrong-password')||c.includes('user-not-found'))return 'البريد أو كلمة المرور مش صح';
+  if(c.includes('too-many-requests'))return 'محاولات كتير — استنى شوية وجرب تاني';
+  if(c.includes('network'))return 'النت واقف';
+  return 'تعذر الدخول: '+c;
+}
+
+async function open(u){
+  me=u;
+  $('#authCard').classList.add('hide');$('#mainCard').classList.remove('hide');
+  $('#who').textContent='الحساب: '+(u.email||u.uid);
+  let ud={};
+  try{const d=await api.getDoc(api.doc(DB,'users',u.uid));ud=d.exists()?(d.data()||{}):{}}catch(e){}
+  const role=String(ud.role||'').trim().toLowerCase();
+  if(!['owner','admin','administrator','مالك','مدير','أدمن'].includes(role)){
+    $('#state').innerHTML='<span class="bad">الحساب ده مش مالك. الترحيل للمالك بس.</span>';return;
+  }
+  load();
+  await ready();
+}
+
+async function ready(){
+  let doneDoc=null;
+  try{const d=await api.getDoc(api.doc(DB,'companies',CID,'_migrate','done'));doneDoc=d.exists()?d.data():null}catch(e){doneDoc=null}
+  if(doneDoc){
+    $('#state').innerHTML='<span class="ok">الترحيل خلص قبل كده.</span>';
+    $('#verifyBtn').classList.remove('hide');
+    await showCounts();return;
+  }
+  try{
+    const cd=await api.getDoc(api.doc(DB,'companies',CID));
+    if(cd.exists())companyName=String((cd.data()||{}).name||companyName);
+    else{const s=await api.getDoc(api.doc(DB,'meta','settings'));if(s.exists()&&(s.data()||{}).company)companyName=String(s.data().company)}
+  }catch(e){}
+  $('#state').textContent='الشركة الهدف: '+companyName+' (المعرّف: '+CID+')';
+  await showCounts();
+  $('#runBtn').classList.remove('hide');
+  $('#verifyBtn').classList.remove('hide');
+}
+
+async function count(col){
+  try{const c=await api.getCountFromServer(api.collection(DB,col));return c.data().count}
+  catch(e){try{const s=await api.getDocs(api.collection(DB,col));return s.size}catch(e2){return -1}}
+}
+
+let TOTAL=0;
+async function showCounts(){
+  const rows=[];TOTAL=0;
+  for(const c of LEGACY.concat(['meta','payroll'])){
+    const n=await count(c);
+    if(n>0){TOTAL+=n;rows.push('<tr><td>'+c+'</td><td class="n">'+n+'</td></tr>')}
+  }
+  const writes=TOTAL+5;
+  const warn=writes>15000?'<p class="wn">العدد كبير: '+writes+' كتابة تقريبًا. الحد اليومي في الخطة المجانية ٢٠ ألف، فممكن تحتاج يومين — الصفحة بتكمل من مكانها لو قفلتها.</p>':'';
+  $('#counts').innerHTML='<table>'+rows.join('')+'<tr><td><b>الإجمالي</b></td><td class="n"><b>'+TOTAL+'</b></td></tr></table>'+warn;
+}
+
+async function ensureCompany(){
+  const ref=api.doc(DB,'companies',CID);
+  const d=await api.getDoc(ref);
+  if(!d.exists()){
+    await api.setDoc(ref,{name:companyName,phone:'',address:'',currency:'ج.م',tz:'Africa/Cairo',
+      active:true,selfSignup:false,createdAt:api.serverTimestamp(),createdBy:me.uid});
+    log('اتعملت الشركة: '+companyName,'ok');
+  }
+}
+
+/* نسخ مجموعة كاملة بالصفحات، مع مؤشر استكمال */
+async function copyCol(col){
+  const cur=st.copied[col]||{lastId:'',n:0,done:false};
+  if(cur.done){log(col+': خلصت قبل كده ('+cur.n+')');return}
+  const size=pageSize(col);
+  for(;;){
+    const parts=[api.collection(DB,col),api.orderBy(api.documentId()),api.limit(size)];
+    if(cur.lastId)parts.push(api.startAfter(cur.lastId));
+    const snap=await api.getDocs(api.query(...parts));
+    if(snap.empty)break;
+    const batch=snap.docs;
+    for(const d of batch){
+      const data=d.data();
+      await api.setDoc(api.doc(DB,'companies',CID,col,d.id),{...data,cid:CID});
+      cur.lastId=d.id;cur.n++;
+    }
+    st.copied[col]=cur;save();
+    log(col+': '+cur.n);
+    if(batch.length<size)break;
+  }
+  cur.done=true;st.copied[col]=cur;save();
+  log(col+': تم ✓ ('+cur.n+')','ok');
+}
+
+/* meta: إعدادات + سجلات */
+async function copyMeta(){
+  if((st.copied['__meta']||{}).done){log('meta: خلصت قبل كده');return}
+  const snap=await api.getDocs(api.collection(DB,'meta'));
+  let s=0,r=0,skip=0;
+  for(const d of snap.docs){
+    const id=d.id,data=d.data()||{};
+    if(id==='settings'){
+      const {id:_,...rest}=data;
+      await api.setDoc(api.doc(DB,'companies',CID,'settings','app'),{...rest,cid:CID});s++;continue;
+    }
+    if(LEGACY_META.test(id)){skip++;continue}
+    if(RECORDS.test(id)||true){
+      await api.setDoc(api.doc(DB,'companies',CID,'records',id),{...data,cid:CID});r++;
+    }
+  }
+  st.copied['__meta']={done:true,n:s+r};save();
+  log('meta: إعدادات '+s+' · سجلات '+r+' · قديم متساب '+skip,'ok');
+}
+
+/* المرتبات: مستند الموظف + شهوره */
+async function copyPayroll(){
+  if((st.copied['__payroll']||{}).done){log('المرتبات: خلصت قبل كده');return}
+  const snap=await api.getDocs(api.collection(DB,'payroll'));
+  let n=0;
+  for(const d of snap.docs){
+    await api.setDoc(api.doc(DB,'companies',CID,'payroll',d.id),{...d.data(),cid:CID});
+    const ms=await api.getDocs(api.collection(DB,'payroll',d.id,'months'));
+    for(const m of ms.docs)await api.setDoc(api.doc(DB,'companies',CID,'payroll',d.id,'months',m.id),{...m.data(),cid:CID});
+    n++;
+  }
+  st.copied['__payroll']={done:true,n};save();
+  log('المرتبات: '+n+' موظف','ok');
+}
+
+/* الأعضاء: دمج users + perms + staff في مستند عضوية لكل واحد */
+async function copyMembers(){
+  if((st.copied['__members']||{}).done){log('الأعضاء: خلصوا قبل كده');return}
+  const grab=async p=>{try{return await api.getDocs(api.collection(DB,p))}catch(e){return {docs:[]}}};
+  const [us,ps,ss]=[await grab('users'),await grab('perms'),await grab('staff')];
+  const M={};
+  const put=(uid,src,d)=>{
+    if(!uid)return;
+    const m=M[uid]||(M[uid]={uid,sections:null});
+    if(src==='users'){m.name=m.name||d.name||'';m.email=m.email||d.email||'';m.uRole=String(d.role||'');m.uActive=d.active!==false}
+    if(src==='perms'){m.sections=Array.isArray(d.sections)?d.sections:null;m.pActive=d.active!==false}
+    if(src==='staff'){m.name=m.name||d.name||'';m.email=m.email||d.email||'';m.sRole=String(d.role||'');m.sActive=d.active!==false;m.supervisor=!!d.supervisor;m.deviceId=d.deviceId||null;m.username=d.username||''}
+  };
+  us.docs.forEach(d=>put(d.id,'users',d.data()||{}));
+  ps.docs.forEach(d=>put(d.id,'perms',d.data()||{}));
+  ss.docs.forEach(d=>put(d.id,'staff',d.data()||{}));
+  let n=0;
+  for(const uid of Object.keys(M)){
+    const m=M[uid];
+    let role='editor';
+    if(String(m.uRole||'').toLowerCase()==='owner'||String(m.uRole||'').trim()==='مالك')role='owner';
+    else if(m.sRole==='admin')role='admin';
+    else if(m.sRole==='payroll')role='payroll';
+    else if(m.sRole==='employee')role='employee';
+    else if(m.uRole==='viewer')role='viewer';
+    const active=(m.uActive!==false)&&(m.sActive!==false)&&(m.pActive!==false);
+    const doc={name:String(m.name||'موظف'),email:String(m.email||''),role,active,
+      sections:Array.isArray(m.sections)?m.sections:ALLSECTIONS.slice(),
+      supervisor:!!m.supervisor,createdAt:api.serverTimestamp()};
+    if(m.deviceId)doc.deviceId=m.deviceId;
+    if(m.username)doc.username=m.username;
+    await api.setDoc(api.doc(DB,'companies',CID,'members',uid),doc,{merge:true});
+    await api.setDoc(api.doc(DB,'memberships',uid),{list:[{cid:CID,name:companyName,role}]});
+    n++;
+  }
+  st.copied['__members']={done:true,n};save();
+  log('الأعضاء: '+n,'ok');
+}
+
+/* التحقق: عدد المستندات في المصدر مقابل الهدف */
+async function verify(){
+  const out=[];let bad=0;
+  for(const c of LEGACY){
+    const a=await count(c);if(a<=0)continue;
+    let b=0;try{const k=await api.getCountFromServer(api.collection(DB,'companies',CID,c));b=k.data().count}catch(e){b=-1}
+    const ok=b>=a;
+    if(!ok)bad++;
+    out.push((ok?'✓ ':'✗ ')+c+': '+a+' → '+b);
+  }
+  log(out.join('\n'),bad?'wn':'ok');
+  return bad===0;
+}
+
+async function run(){
+  $('#runBtn').disabled=true;
+  try{
+    await ensureCompany();
+    for(const c of LEGACY){
+      if(c==='photos')log('الصور بطيئة — سيب الصفحة مفتوحة');
+      await copyCol(c);
+    }
+    await copyMeta();
+    await copyPayroll();
+    await copyMembers();
+    const ok=await verify();
+    if(ok){
+      await api.setDoc(api.doc(DB,'companies',CID,'_migrate','done'),{at:api.serverTimestamp(),by:me.uid,counts:st.copied});
+      log('الترحيل خلص. النسخة القديمة زي ما هي — مش بنمسح حاجة.','ok');
+    }else{
+      log('فيه مجموعات ناقصة — شغّل «تحقق من الأعداد» تاني، ولو فضلت ناقصة ابعتلي الصورة دي.','bad');
+    }
+  }catch(e){
+    log('وقف: '+String((e&&e.message)||e),'bad');
+    log('كمّل تاني لما تحل السبب — مش هيعيد اللي خلص.','wn');
+  }
+  $('#runBtn').disabled=false;
+}
+
+$('#runBtn').onclick=run;
+$('#verifyBtn').onclick=()=>verify().then(ok=>log(ok?'الأعداد مطابقة':'فيه فروق',ok?'ok':'bad'));
+init();
+</script>
+</body>
+</html>

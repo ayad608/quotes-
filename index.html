@@ -552,6 +552,8 @@ async function initStore(){
     clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);
     if(!u){FB.uid='';FB.me=null;FB.synced=false;AUTH={state:'login',err:'',busy:false,slow:0};render();return}
     FB.uid=u.uid;FB.email=u.email||'';
+    try{await resolveCompany(u.uid)}catch(e){}
+    if(!CID){AUTH={state:'nocompany',err:'',busy:false};render();return}
     try{await loadMe(u.uid)}
     catch(e){AUTH={state:'denied',err:(e&&e.message==='inactive')?'الحساب موقوف':'الحساب مش مضاف في البرنامج',busy:false};render();return}
     try{
@@ -560,7 +562,7 @@ async function initStore(){
       if(pd.exists()){const v=pd.data()||{};PERM[u.uid]={sections:Array.isArray(v.sections)?v.sections:null,active:v.active!==false}}
     }catch(e){}
     AUTH={state:'ready',err:'',busy:false,slow:0};
-    try{await loadRoster();await loadSigs()}catch(e){}
+    try{await loadMembers();await loadSigs()}catch(e){}
     try{
       const L=LOCAL_SNAP,key='quotes-migrated-'+FIREBASE_CONFIG.projectId;
       if(L&&(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length)&&localStorage.getItem(key)!=='done')MIG={on:true,done:0,total:0,failed:0,err:''};
@@ -585,7 +587,7 @@ async function pushAll(o){
 
 /* ============ cloud: init, auth gate, sync ============ */
 function localOnly(){return !CLOUD||AUTH.state!=='ready'}
-function isOwner(){return !CLOUD||(FB.me&&FB.me.role==='owner')}
+function isOwner(){return !CLOUD||!!(MEM&&(MEM.role==='owner'||isPlatformOwner()))}
 function meName(){return (FB.me&&FB.me.name)||''}
 
 async function initFirebase(){
@@ -599,13 +601,15 @@ async function initFirebase(){
           try{auM.connectAuthEmulator(auth,'http://127.0.0.1:'+(q.get('eap')||'9099'),{disableWarnings:true})}catch(e){}
           try{fsM.connectFirestoreEmulator(db,'127.0.0.1',+(q.get('efp')||'8080'))}catch(e){}}
   FB.api={setDoc:fsM.setDoc,getDoc:fsM.getDoc,doc:fsM.doc,deleteDoc:fsM.deleteDoc,collection:fsM.collection,onSnapshot:fsM.onSnapshot,getDocs:fsM.getDocs,query:fsM.query,where:fsM.where,limit:fsM.limit,serverTimestamp:fsM.serverTimestamp,
-    signInWithEmailAndPassword:auM.signInWithEmailAndPassword,signOut:auM.signOut,sendPasswordResetEmail:auM.sendPasswordResetEmail,onAuthStateChanged:auM.onAuthStateChanged};
+    signInWithEmailAndPassword:auM.signInWithEmailAndPassword,signOut:auM.signOut,sendPasswordResetEmail:auM.sendPasswordResetEmail,onAuthStateChanged:auM.onAuthStateChanged,clearCache:fsM.clearIndexedDbPersistence};
+  installTenantPaths();
   FB.app=app;FB.auth=auth;FB.db=db;
   return auth;
 }
 function normRole(v){
   const r=String(v==null?'':v).trim().toLowerCase();
-  if(r==='owner'||r==='admin'||r==='administrator'||r==='مالك'||r==='مدير'||r==='أدمن')return 'owner';
+  if(r==='owner'||r==='administrator'||r==='مالك')return 'owner';
+  if(r==='admin'||r==='مدير'||r==='أدمن')return 'admin';
   if(r==='viewer'||r==='view'||r==='read'||r==='مشاهدة'||r==='مشاهد')return 'viewer';
   return 'editor';
 }
@@ -621,7 +625,7 @@ function meFromData(uid,v){
 }
 async function loadMe(uid){
   let v=null;
-  try{const d=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));if(d.exists())v=d.data()||{}}catch(e){}
+  try{const d=await FB.api.getDoc(FB.api.doc(FB.db,'companies',CID,'members',uid));if(d.exists())v=d.data()||{}}catch(e){}
   if(!v){
     /* الموظفين اللي بيتعملوا من جوه التطبيق مالهمش مستند في users.
        الدور بييجي من users_index — والقواعد بتخلي كتابته للمالك بس، فمفيش ترقية من غير سطر مكتوب. */
@@ -631,9 +635,10 @@ async function loadMe(uid){
   }
   if(!v)throw new Error('nomember');
   if(v.active===false)throw new Error('inactive');
-  FB.me=meFromData(uid,v);
+  FB.me=meFromData(uid,v);MEM=v;
+  try{const ud=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));if(ud.exists()){const uu=ud.data()||{};FB.me.platformOwner=['owner','admin','administrator','مالك','مدير','أدمن'].indexOf(String(uu.role||'').trim().toLowerCase())>=0}}catch(e){}
 }
-function normSettings(v){const o={...DEFAULTS,...(v||{})};if(!Array.isArray(o.terms))o.terms=[...DEFAULTS.terms];if(!Array.isArray(o.expCats))o.expCats=[...DEFAULTS.expCats];delete o.id;return o}
+function normSettings(v){const o={...DEFAULTS,...(v||{})};if(CNAME)o.company=CNAME;if(!Array.isArray(o.terms))o.terms=[...DEFAULTS.terms];if(!Array.isArray(o.expCats))o.expCats=[...DEFAULTS.expCats];delete o.id;return o}
 function normRow(col,d,id){
   const o={...(d||{}),id:id};
   if(col==='moves'){o.qty=toNum(o.qty);o.type=(o.type==='out'||o.type==='adjust')?o.type:'in';o.at=o.at&&o.at.toMillis?o.at.toMillis():o.at}
@@ -643,6 +648,80 @@ function normRow(col,d,id){
   return o;
 }
 const COLS=['customers','quotes','ledger','warehouses','items','moves'];
+/* ================= الشركات =================
+   كل سجل بيلزمه شركة. تحويل المسار بيحصل في مكان واحد (installTenantPaths)
+   فباقي الكود بيكتب أسماء المجموعات زي ما هو، والتحويل بيضيف companies/{CID}. */
+let CID='', CNAME='', COYS=[], MEM=null;
+const TENANT_COLS={customers:1,quotes:1,ledger:1,warehouses:1,items:1,moves:1,cash:1,custody:1,
+  custody_expenses:1,transfers:1,photos:1,store:1,attendance:1,advances:1,chat:1,tasks:1,
+  sites:1,reports:1,payroll:1,expenseReports:1,records:1,settings:1};
+const OLD_META=/^(users_index|migr2|cash_|cust_|custody_|perm_)/;
+function tenantSegs(segs){
+  const c=segs[0];
+  if(c==='meta'){
+    const id=segs.length>1?String(segs[1]||''):'';
+    if(!id)return ['companies',CID,'records'];
+    if(id==='settings')return ['companies',CID,'settings','app'];
+    if(OLD_META.test(id))return null;
+    return ['companies',CID,'records',id];
+  }
+  if(c==='perms')return segs.length>1?['companies',CID,'members',segs[1]]:['companies',CID,'members'];
+  if(c==='staff')return segs.length>1?['companies',CID,'members',segs[1]]:['companies',CID,'members'];
+  if(TENANT_COLS[c])return ['companies',CID].concat(segs);
+  return null;
+}
+function installTenantPaths(){
+  const wrap=fn=>function(db){
+    let segs=Array.prototype.slice.call(arguments,1);
+    if(CID){const t=tenantSegs(segs);if(t)segs=t}
+    return fn.apply(null,[db].concat(segs));
+  };
+  FB.api.doc=wrap(FB.api.doc);
+  FB.api.collection=wrap(FB.api.collection);
+}
+function isPlatformOwner(){return !!(FB.me&&FB.me.platformOwner)}
+async function resolveCompany(uid){
+  COYS=[];
+  let saved='';try{saved=localStorage.getItem('quotes-cid')||''}catch(e){}
+  try{
+    const d=await FB.api.getDoc(FB.api.doc(FB.db,'memberships',uid));
+    if(d.exists()){const v=d.data()||{};COYS=(Array.isArray(v.list)?v.list:[]).map(x=>({cid:String((x&&x.cid)||''),name:String((x&&x.name)||''),role:String((x&&x.role)||'')})).filter(x=>x.cid)}
+  }catch(e){}
+  if(!COYS.length){
+    try{const sn=await FB.api.getDocs(FB.api.collection(FB.db,'companies'));sn.docs.forEach(d=>COYS.push({cid:d.id,name:String((d.data()||{}).name||''),role:''}))}catch(e){}
+  }
+  CID=COYS.some(x=>x.cid===saved)?saved:(COYS[0]?COYS[0].cid:'');
+  if(CID){try{localStorage.setItem('quotes-cid',CID)}catch(e){}}
+  if(CID){try{const cd=await FB.api.getDoc(FB.api.doc(FB.db,'companies',CID));if(cd.exists())CNAME=String((cd.data()||{}).name||'')}catch(e){}}
+  return CID;
+}
+async function switchCompany(cid){
+  if(!cid||cid===CID)return;
+  try{localStorage.setItem('quotes-cid',cid)}catch(e){}
+  try{if(FB.api.clearCache)await FB.api.clearCache(FB.db)}catch(e){}
+  location.reload();
+}
+async function createCompany(name){
+  const nm=String(name||'').trim();
+  if(nm.length<2){toast('اكتب اسم الشركة');return false}
+  const cid='c'+uid();
+  const memName=(MEM&&MEM.name)||meName()||'';
+  await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid),{name:nm,phone:'',address:'',currency:'ج.م',
+    tz:'Africa/Cairo',active:true,selfSignup:false,createdAt:FB.api.serverTimestamp(),createdBy:FB.uid});
+  await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid,'members',FB.uid),{name:memName,email:FB.email||'',
+    role:'owner',active:true,sections:allSections(),supervisor:false,createdAt:FB.api.serverTimestamp()});
+  await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid,'settings','app'),Object.assign({},DEFAULTS,{company:nm,nextNo:101}));
+  const list=COYS.filter(x=>x.cid).map(x=>({cid:x.cid,name:x.name,role:x.role})).concat([{cid:cid,name:nm,role:'owner'}]);
+  await FB.api.setDoc(FB.api.doc(FB.db,'memberships',FB.uid),{list:list});
+  await switchCompany(cid);
+  return true;
+}
+async function loadMembers(){
+  try{const sn=await FB.api.getDocs(FB.api.collection(FB.db,'companies',CID,'members'));
+    ROSTER=sn.docs.map(d=>Object.assign({uid:d.id},d.data()||{}));
+  }catch(e){ROSTER=[]}
+  return ROSTER;
+}
 
 /* ============ الخزينة والعهد ============
    مستخدَمين مستندات في مجموعة meta (meta/cash_<id> و meta/custody_<id>) عشان تشتغل
@@ -1214,6 +1293,9 @@ function migHTML(){
 /* ============ auth gate UI ============ */
 function gateHTML(){
   const st=AUTH.state;
+  if(st==='nocompany')return `<div class="wrap"><div class="card" style="margin-top:60px;text-align:center"><h2>مفيش شركة على الحساب ده</h2>
+    <div class="note">الحساب مش مربوط بأي شركة. اطلب من المالك يضيفك، ولو إنت المالك اعمل الشركة من صفحة الترحيل بعد ما تنشر القواعد.</div>
+    <div class="btns"><button class="btn pri" data-act="doReload">إعادة المحاولة</button><button class="btn" data-act="doLogout">خروج</button></div></div></div>`;
   if(st==='boot')return `<div class="wrap"><div class="card" style="margin-top:60px;text-align:center"><h2>جاري التحميل…</h2>
     <div class="note">${AUTH.slow===2?'النت بطيء والتحميل واقف. اضغط إعادة المحاولة، ولو الكلام ده بيتكرر اتأكد إن النت شغال.':'بنتأكد من حسابك وبنحمّل البيانات.'}</div>
     ${AUTH.slow?`<div class="btns"><button class="btn pri" data-act="doReload">إعادة المحاولة</button></div>`:''}
@@ -1548,7 +1630,8 @@ function savePerm(uid,secs){
   const list=allSections().filter(k=>secs.indexOf(k)>=0);
   PERM[uid]={sections:list};
   if(localOnly())return true;
-  cloudSet('perms',{id:uid,sections:list,active:true,by:FB.uid,byName:meName(),at:Date.now()});
+  // العضوية بتتكتب بالدمج — الكتابة الكاملة بتمسح الاسم والدور
+  FB.api.setDoc(FB.api.doc(FB.db,'companies',CID,'members',uid),{sections:list},{merge:true}).catch(()=>{});
   return true;
 }
 /* ============ المستخدمون والتوقيعات ============ */
@@ -1684,6 +1767,7 @@ function render(){
     else if(v==='chqs')h=chqsView();else if(v==='chq')h=chqView();
     else if(v==='expenses')h=expView();else if(v==='expcat')h=expCatView();else if(v==='expnewcat')h=expCatFormView();
     else if(v==='custody')h=custodyView();else if(v==='custodyemp')h=custodyEmpView();else if(v==='custodyedit')h=custodyFormView();
+    else if(v==='companies')h=companiesView();else if(v==='newcompany')h=newCompanyView();
     else h=settingsView();
     $('#app').innerHTML=`<div class="wrap">${h}</div>`+nav();
     if(v==='quotes')quotesList();if(v==='customers')customersList();if(v==='stock')stockList();if(v==='contracts')contractsList();
@@ -2335,6 +2419,7 @@ function verCard(){
 function accountView(){
   const secs=mySections().map(k=>{const f=SECTIONS.find(x=>x[0]===k);return f?f[1]:''}).filter(Boolean);
   return bar('حسابي')+`<div class="stack">
+  ${companyCard()}
   ${verCard()}
   <div class="card"><h2>الحساب</h2>
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
@@ -2440,10 +2525,32 @@ function sigAfter(){
   cv.onpointercancel=()=>{down=false};
   cv.onpointerleave=()=>{down=false};
 }
+function companyCard(){
+  const mine=COYS.filter(x=>x.cid);
+  return `<div class="card"><h2>الشركة</h2>
+   <div class="spec"><span>الشركة الحالية</span><b>${esc(CNAME||'—')}</b></div>
+   ${mine.length>1?`<div class="note">عندك ${dig(mine.length)} شركات.</div>`:''}
+   <div class="btns"><button class="btn" data-act="goCo">تغيير الشركة</button>${isPlatformOwner()?`<button class="btn pri" data-act="newCo">شركة جديدة</button>`:''}</div></div>`;
+}
+function companiesView(){
+  const rows=COYS.filter(x=>x.cid).map(x=>`<div class="spec"><span>${esc(x.name||x.cid)}</span><b>${x.cid===CID?'الحالية':`<button class="btn sm" data-act="pickCo" data-id="${esc(x.cid)}">فتح</button>`}</b></div>`).join('');
+  return bar('الشركات',backBtn('tab','settings'))+`<div class="stack">
+  <div class="card"><h2>الشركات</h2>${rows||'<div class="note">مفيش شركات.</div>'}</div>
+  ${isPlatformOwner()?`<div class="btns"><button class="btn pri" data-act="newCo">شركة جديدة</button></div>`:''}
+  </div>`;
+}
+function newCompanyView(){
+  return bar('شركة جديدة',backBtn('tab','settings'))+`<div class="stack">
+  <div class="card"><h2>بيانات الشركة</h2>
+   <div class="f"><label for="cn">اسم الشركة</label><input id="cn" placeholder="مثال: شركة النور للتكييف"></div>
+   <div class="note">الشركة الجديدة بتبدأ فاضية: مفيش عروض ولا مخازن ولا موظفين. تقدر تنسخ إعدادات الوطنية بعد كده.</div>
+   <div class="btns"><button class="btn pri" data-act="newCoSave">إنشاء</button></div></div></div>`;
+}
 function settingsView(){
   const s=S.settings;
   if(CLOUD&&!isOwner())return accountView();
   return bar('الإعدادات')+`<div class="stack">
+  ${companyCard()}
   ${usersCard()}
   ${verCard()}
   ${migrStatusCard()}
@@ -3636,7 +3743,7 @@ function mvOpen(type){
 }
 function backupPayload(){
   try{localStorage.setItem('quotes-backup-at',String(Date.now()))}catch(e){}
-  return {v:3,settings:S.settings,customers:S.customers,quotes:S.quotes,ledger:S.ledger,warehouses:S.warehouses,items:S.items,moves:S.moves,cash:S.cash,custody:S.custody,suppliers:S.suppliers,purchases:S.purchases,contracts:S.contracts,visits:S.visits,banks:S.banks,transfers:S.transfers,cheques:S.cheques};
+  return {v:4,cid:CID,company:CNAME,settings:S.settings,customers:S.customers,quotes:S.quotes,ledger:S.ledger,warehouses:S.warehouses,items:S.items,moves:S.moves,cash:S.cash,custody:S.custody,suppliers:S.suppliers,purchases:S.purchases,contracts:S.contracts,visits:S.visits,banks:S.banks,transfers:S.transfers,cheques:S.cheques};
 }
 async function backupFull(btn){
   const old=btn&&btn.textContent;if(btn){btn.disabled=true;btn.textContent='جاري التجهيز…'}
@@ -3668,6 +3775,7 @@ async function restoreFromFile(file){
       o=JSON.parse(await file.text());
     }
     if(!o||typeof o!=='object')throw new Error('bad');
+    if(o.cid&&CID&&o.cid!==CID){toast('النسخة دي بتاعة شركة تانية — مش هتترجع هنا');return}
     const cloudEmpty=!S.quotes.length&&!S.customers.length&&!S.items.length&&!S.moves.length&&!S.ledger.length;
     if(CLOUD&&!isOwner()&&!cloudEmpty){toast('الاسترجاع الكامل متاح لحساب المالك فقط');return}
     const known=['customers','quotes','ledger','warehouses','items','cash','custody'].filter(k=>Array.isArray(o[k])).length;
@@ -3691,6 +3799,10 @@ async function restoreFromFile(file){
 /* ============ events ============ */
 const acts={
   doLogin(){doLogin()},
+  goCo(){go('companies')},
+  newCo(){go('newcompany')},
+  pickCo(d){switchCompany(d.id)},
+  async newCoSave(){const el=document.getElementById('cn');const nm=el?el.value:'';try{await createCompany(nm)}catch(e){toast('تعذر إنشاء الشركة. اتأكد إن قواعد فايربيز منشورة.')}},
   migRetry(){migrateLocal()},
   migNow(){FORCE_MIG=true;migrateLocal()},
   recKey(d){recoverKey(d.id)},
