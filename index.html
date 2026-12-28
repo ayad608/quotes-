@@ -468,7 +468,7 @@ function saveSettings(){
    الفكرة: نسأل عن رقم النسخة، ولما يبقى فيه جديد بنستنى «لحظة آمنة»:
    مفيش إدخال جاري، مفيش كتابة شغالة، مفيش كتابة فشلت، ومفيش تأكيد مستني.
    في الخلفية بنأجل، وأول ما يرجع للواجهة بنحدّث. */
-const APP_V=50;
+const APP_V=51;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null};
 function updInputsDirty(){
   try{
@@ -1681,10 +1681,13 @@ const V2S={quotes:'quotes',quote:'quotes',stock:'stock',wh:'stock',item:'stock',
   contracts:'contracts',contract:'contracts',visit:'contracts'};
 const PERM={};
 function allSections(){return SECTIONS.map(x=>x[0])}
+function memberRow(uid){return (Array.isArray(ROSTER)?ROSTER:[]).find(x=>x&&x.uid===uid)||null}
+/* الأقسام بتتقرا من صف العضوية (مكانها الحالي)، وبعدين من perms القديمة لو مفيش */
 function permOf(uid){
-  const p=PERM[uid];
-  if(!p||!Array.isArray(p.sections))return allSections();
-  return p.sections.filter(k=>allSections().indexOf(k)>=0);
+  const row=memberRow(uid),p=PERM[uid];
+  const src=(row&&Array.isArray(row.sections))?row.sections:((p&&Array.isArray(p.sections))?p.sections:null);
+  if(!src)return allSections();
+  return src.filter(k=>allSections().indexOf(k)>=0);
 }
 function mySections(){
   if(!CLOUD||isOwner())return allSections();
@@ -2538,23 +2541,38 @@ function accountView(){
    <button class="btn" data-act="doLogout">تسجيل الخروج</button></div>
    ${sigCard()}</div>`;
 }
-function usersCard(){
-  const list=roster().slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
+function usersRowsHTML(){
+  const q=USF.q.trim().toLowerCase();
+  const all=roster().filter(u=>u&&u.uid);
+  const list=all.filter(u=>!q||[u.name,u.username,u.email,ROLE_LBL[u.role]||u.role].some(x=>String(x||'').toLowerCase().includes(q)))
+    .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
   const rows=list.map(u=>{
-    const mine=u.uid===FB.uid,secs=permOf(u.uid),off=u.active===false,own=u.role==='owner';
+    const mine=u.uid===FB.uid,secs=permOf(u.uid),off=u.active===false;
+    const full=mine||u.role==='owner'||u.role==='admin';   /* الإدارة والمالك بيشوفوا كل حاجة */
+    const role=ROLE_LBL[u.role]||'موظف';
+    const uname=String(u.username||'').trim();
+    const sub=uname||String(u.email||'').trim();           /* مفيش UID خالص */
+    const created=u.createdAt?(u.createdAt.toMillis?u.createdAt.toMillis():u.createdAt):0;
     return `<div class="urow">
-      <div class="r1"><b>${esc(u.name||u.email||u.uid)}</b>${mine?'<span class="chip">أنت</span>':''}${own?'<span class="chip">مالك</span>':''}${off?'<span class="chip owe">موقوف</span>':''}${SIGS[u.uid]?'':'<span class="chip">مفيش توقيع</span>'}</div>
-      <div class="note" dir="ltr" style="text-align:left">${esc(u.email||u.uid)}</div>
-      ${(mine||own)?'<div class="note">المالك بيشوف كل الأقسام.</div>':`
+      <div class="r1"><b>${esc(u.name||uname||u.email||'مستخدم')}</b>${mine?'<span class="chip">أنت</span>':''}<span class="chip">${esc(role)}</span>${u.supervisor?'<span class="chip">مشرف</span>':''}${u.deviceId?'<span class="chip">جهاز مربوط</span>':''}${off?'<span class="chip owe">موقوف</span>':''}${SIGS[u.uid]?'':'<span class="chip">مفيش توقيع</span>'}</div>
+      ${sub?`<div class="note" dir="ltr" style="text-align:left">${esc(sub)}</div>`:''}
+      ${u.phone?`<div class="note" dir="ltr" style="text-align:left">${esc(u.phone)}</div>`:''}
+      ${created?`<div class="note">اتعمل في ${fmtDate(new Date(created).toISOString().slice(0,10))}</div>`:''}
+      ${full?`<div class="note">${u.role==='owner'?'المالك':'الإدارة'} بيشوف كل الأقسام.</div>`:`
       <div class="tabs" style="flex-wrap:wrap">${SECTIONS.map(([k,l])=>`<button data-act="permToggle" data-id="${esc(u.uid)}" data-sec="${k}" class="${secs.indexOf(k)>=0?'on':''}">${l}</button>`).join('')}</div>
       <div class="btns"><button class="btn sm soft" data-act="permAll" data-id="${esc(u.uid)}">كل الأقسام</button><button class="btn sm soft" data-act="permNone" data-id="${esc(u.uid)}">بدون أقسام</button></div>`}
-      ${(mine||own)?'':`<div class="btns">
+      ${full?'':`<div class="btns">
         <button class="btn sm ${off?'':'dng'}" data-act="userRevoke" data-id="${esc(u.uid)}">${off?'رجّع الوصول':'إلغاء الوصول'}</button>
         <button class="btn sm soft" data-act="userReset" data-id="${esc(u.uid)}">إرسال رابط كلمة السر</button></div>
         <div class="note">${off?'الوصول ملغي: الحساب مش بيدخل ولا بيقرا بيانات، والسجل باقي. تقدر ترجّعه في أي وقت.':'إلغاء الوصول بيقفل الحساب فورًا (دخول وقراءة) والسجل بيفضل موجود.'}</div>`}
     </div>`}).join('');
+  return `<div class="note">${dig(all.length)} مستخدم${q?' · '+dig(list.length)+' نتيجة':''}</div>
+   ${rows||(all.length?'<div class="note">مفيش نتائج مطابقة للبحث.</div>':'<div class="note">مفيش مستخدمين للقراءة دلوقتي.</div>')}`;
+}
+function usersCard(){
   return `<div class="card"><h2>المستخدمون والصلاحيات</h2>
-   ${rows||'<div class="note">مفيش مستخدمين للقراءة دلوقتي.</div>'}
+   <input id="usearch" type="search" placeholder="بحث بالاسم أو اسم المستخدم أو البريد أو الصلاحية" value="${esc(USF.q)}">
+   <div id="ulist">${usersRowsHTML()}</div>
    <div class="note">الصلاحيات دي بتخفي الأقسام عن الموظف جوه البرنامج، ومش بتمنع حد فاهم إنه يفتح البيانات بطريقة تانية.</div>
    <div class="btns"><button class="btn pri" data-act="goNewUser">+ موظف جديد</button><button class="btn soft" data-act="syncOpen">مزامنة المستخدمين</button></div>
    <div class="note">«مزامنة» بتضيف أي حساب موجود في فايربيز أو برنامج الحضور ومش ظاهر هنا. بتزوّد بس — مابتشيلش حد.</div></div>`;
@@ -2610,10 +2628,14 @@ function newUserView(){
     <div class="f"><label for="nun">الاسم</label><input id="nun" data-nu="name" value="${esc(NU.name)}" placeholder="مثال: محمد سيد"></div>
     <div class="f"><label for="nue">البريد الإلكتروني</label><input id="nue" dir="ltr" inputmode="email" autocomplete="off" data-nu="email" value="${esc(NU.email)}" placeholder="name@example.com"></div>
     <div class="f"><label for="nup">كلمة السر</label><input id="nup" dir="ltr" autocomplete="new-password" data-nu="password" value="${esc(NU.password)}" placeholder="٦ حروف على الأقل"></div>
-    <div class="note">الموظف بيدخل بالبريد وكلمة السر دي من شاشة تسجيل الدخول. تقدر توقف حسابه أو تغيّر أقسامه في أي وقت.</div></div>
-   <div class="card"><h2>الأقسام المسموحة</h2>
+    <div class="f"><label for="nur">الصلاحية</label><select id="nur" data-nu="role">
+      <option value="employee" ${NU.role==='employee'?'selected':''}>موظف</option>
+      <option value="payroll" ${NU.role==='payroll'?'selected':''}>مسؤول المرتبات</option>
+      <option value="admin" ${NU.role==='admin'?'selected':''}>الإدارة</option></select></div>
+    <div class="note">الموظف بيدخل بالبريد وكلمة السر دي من شاشة تسجيل الدخول. تقدر توقف حسابه أو تغيّر أقسامه في أي وقت. «الإدارة» بتشوف كل الأقسام وأسعار الشراء.</div></div>
+   ${NU.role==='admin'?'<div class="note">«الإدارة» بتشوف كل الأقسام تلقائيًا.</div>':`<div class="card"><h2>الأقسام المسموحة</h2>
     <div class="tabs" style="flex-wrap:wrap">${SECTIONS.map(([k,l])=>`<button data-act="nuSec" data-id="${k}" class="${NU.sections.indexOf(k)>=0?'on':''}">${l}</button>`).join('')}</div>
-    <div class="note">الأقسام اللي مش مختارة بتختفي من تحت عند الموظف.</div></div>
+    <div class="note">الأقسام اللي مش مختارة بتختفي من تحت عند الموظف.</div></div>`}
    <button class="btn pri" data-act="userCreate">${NU.busy?'جاري الإنشاء…':'إنشاء الحساب'}</button></div>`;
 }
 function sigAfter(){
@@ -3294,6 +3316,8 @@ document.addEventListener('keydown',e=>{
 
 /* ============ warehouse: views ============ */
 const WHF={tab:'items',q:''};
+const USF={q:''};
+const ROLE_LBL={owner:'مالك',admin:'الإدارة',payroll:'مسؤول المرتبات',employee:'موظف',viewer:'مشاهدة',editor:'موظف'};
 let MV=null;
 function stockView(){
   const t=WHF.tab;if(t==='log')return logView();
@@ -4050,7 +4074,7 @@ const acts={
     toast('تم حفظ الفاتورة وإضافة الكمية للمخزن');
     PUR=null;go('stock')},
   purDel(d,b){confirmTap(b,()=>{const p=PUR;reversePurchase(p);purDel(p.id);toast('اتحذفت الفاتورة وعكسنا حركة المخزن');PUR=null;go('stock')})},
-  goNewUser(){NU={name:'',email:'',password:'',sections:['stock'],busy:false};go('newuser')},
+  goNewUser(){NU={name:'',email:'',password:'',role:'employee',sections:['stock'],busy:false};go('newuser')},
   syncOpen(){syncOpen()},
   syncToggle(d){syncToggle(d.id)},
   async syncApply(){await syncApply()},
@@ -4064,29 +4088,28 @@ const acts={
     if(pw.length<6){toast('كلمة السر ٦ حروف على الأقل');return}
     NU.busy=true;render();
     try{
+      const role=['employee','payroll','admin'].indexOf(NU.role)>=0?NU.role:'employee';
+      const secs=role==='admin'?allSections():allSections().filter(k=>NU.sections.indexOf(k)>=0);
       const uid=await createAuthUser(email,pw);
-      ROSTER=roster().concat([{uid,name,email,role:'editor',active:true,at:Date.now()}]);
-      await saveRoster();
-      savePerm(uid,NU.sections);
-      toast('تم إنشاء حساب '+name);
+      /* صف العضوية كامل مرة واحدة: اسم + دور + أقسام + مفعّل.
+         من غيره الموظف بيدخل البرنامج ومالوش وصول لأي حاجة. */
+      await FB.api.setDoc(FB.api.doc(FB.db,'companies',CID,'members',uid),{
+        name:name,email:email,username:'',role:role,active:true,sections:secs,supervisor:false,
+        createdAt:FB.api.serverTimestamp(),by:FB.uid,byName:meName()});
+      try{ROSTER=roster().concat([{uid,name,email,role:role,active:true,sections:secs}]);await saveRoster()}catch(e){}
+      await loadMembers();
+      toast('تم إنشاء حساب '+name+' ('+(ROLE_LBL[role]||'موظف')+')');
       NU=null;go('settings');
     }catch(e){NU.busy=false;toast(e.message||'تعذر إنشاء الحساب');render()}
   },
   async userRevoke(d){
     const u=roster().find(x=>x.uid===d.id);if(!u)return;
     if(u.role==='owner'||u.uid===FB.uid){toast('حساب المالك مايتلغيش من هنا');return}
-    const secs=(PERM[u.uid]&&Array.isArray(PERM[u.uid].sections))?PERM[u.uid].sections.slice():[];
-    if(u.active===false){
-      u.active=true;ROSTER=roster();
-      await saveRoster();
-      await cloudSet('perms',{id:u.uid,sections:secs,active:true,by:FB.uid,byName:meName(),at:Date.now()});
-      toast('رجّعنا وصول '+(u.name||u.email||'المستخدم'));
-    }else{
-      u.active=false;ROSTER=roster();
-      await saveRoster();
-      await cloudSet('perms',{id:u.uid,sections:secs,active:false,by:FB.uid,byName:meName(),at:Date.now(),revokedAt:Date.now()});
-      toast('اتلغى وصول '+(u.name||u.email||'المستخدم')+' — البيانات والسجل باقيين');
-    }
+    const on=u.active===false;
+    try{await FB.api.setDoc(FB.api.doc(FB.db,'companies',CID,'members',u.uid),{active:on,by:FB.uid,byName:meName()},{merge:true})}
+    catch(e){toast('تعذر تحديث الوصول — جرّب تاني');return}
+    await loadMembers();
+    toast(on?('رجّعنا وصول '+(u.name||u.username||u.email||'المستخدم')):('اتلغى وصول '+(u.name||u.username||u.email||'المستخدم')+' — البيانات والسجل باقيين'));
     render();
   },
   async userToggle(d){
@@ -4248,6 +4271,7 @@ document.addEventListener('input',e=>{
   if(t.id==='csearch'){F.cq=t.value;customersList();return}
   if(t.dataset.i!=null){const it=D.items[+t.dataset.i];it[t.dataset.k]=t.value;recalc();return}
   if(t.id==='ssearch'){WHF.q=t.value;stockList();return}
+  if(t.id==='usearch'){USF.q=t.value;const b=$('#ulist');if(b)b.innerHTML=usersRowsHTML();return}
   if(t.dataset.sc){if(SC)SC[t.dataset.sc]=t.value;return}
   if(t.dataset.nu){if(NU)NU[t.dataset.nu]=t.value;return}
   if(t.dataset.sp2){if(SUP)SUP[t.dataset.sp2]=t.value;return}
