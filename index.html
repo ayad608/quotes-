@@ -709,7 +709,7 @@ async function createCompany(name){
   await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid),{name:nm,phone:'',address:'',currency:'ج.م',
     tz:'Africa/Cairo',active:true,selfSignup:false,createdAt:FB.api.serverTimestamp(),createdBy:FB.uid});
   await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid,'members',FB.uid),{name:memName,email:FB.email||'',
-    role:'owner',active:true,sections:allSections(),supervisor:false,createdAt:FB.api.serverTimestamp()});
+    role:'admin',active:true,sections:allSections(),supervisor:false,createdAt:FB.api.serverTimestamp()});
   await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid,'settings','app'),Object.assign({},DEFAULTS,{company:nm,nextNo:101}));
   const list=COYS.filter(x=>x.cid).map(x=>({cid:x.cid,name:x.name,role:x.role})).concat([{cid:cid,name:nm,role:'owner'}]);
   await FB.api.setDoc(FB.api.doc(FB.db,'memberships',FB.uid),{list:list});
@@ -2559,7 +2559,7 @@ function settingsView(){
   ${CLOUD?`<div class="card"><h2>الحساب</h2>
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
    <div class="spec"><span>البريد</span><b dir="ltr">${esc(FB.email||'')}</b></div>
-   <div class="spec"><span>الصلاحية</span><b>${isOwner()?'مالك':(FB.me&&FB.me.role==='viewer'?'مشاهدة':'مستخدم')}</b></div>
+   <div class="spec"><span>الصلاحية</span><b>${(MEM&&(MEM.role==='admin'||(MEM.role==='owner'&&isPlatformOwner())))?'الإدارة':(isOwner()?'مالك':(FB.me&&FB.me.role==='viewer'?'مشاهدة':'مستخدم'))}</b></div>
    <div class="spec"><span>المسجل في فايربيز</span><b>${esc((FB.me&&FB.me.rawName)||'—')} · ${esc((FB.me&&FB.me.rawRole)||'—')}</b></div>
    <div class="note" style="font-size:11px;direction:ltr;text-align:left">${esc((FB.me&&FB.me.raw)||'')}</div>
    <div class="spec"><span>الاتصال</span><b>${FB.offline?'غير متصل':'متصل'}</b></div>
