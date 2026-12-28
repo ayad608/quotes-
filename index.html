@@ -468,7 +468,11 @@ async function initStore(){
     FB.uid=u.uid;FB.email=u.email||'';
     try{await loadMe(u.uid)}
     catch(e){AUTH={state:'denied',err:(e&&e.message==='inactive')?'الحساب موقوف':'الحساب مش مضاف في البرنامج',busy:false};render();return}
-    try{const pd=await FB.api.getDoc(FB.api.doc(FB.db,'meta','perm_'+u.uid));if(pd.exists()){const v=pd.data()||{};PERM[u.uid]={sections:Array.isArray(v.sections)?v.sections:null}}}catch(e){}
+    try{
+      let pd=await FB.api.getDoc(FB.api.doc(FB.db,'perms',u.uid));
+      if(!pd.exists())pd=await FB.api.getDoc(FB.api.doc(FB.db,'meta','perm_'+u.uid)); // لحد ما الترحيل يتم
+      if(pd.exists()){const v=pd.data()||{};PERM[u.uid]={sections:Array.isArray(v.sections)?v.sections:null,active:v.active!==false}}
+    }catch(e){}
     AUTH={state:'ready',err:'',busy:false,slow:0};
     try{await loadRoster();await loadSigs()}catch(e){}
     try{
@@ -486,7 +490,7 @@ async function pushAll(o){
   toast('جاري رفع النسخة على السحابة…');
   for(const col of COLS){for(const r of (o[col]||[]))await FB.api.setDoc(FB.api.doc(FB.db,col,r.id),clean(r))}
   for(const r of (o.cash||[]))await pushRecord('cash',{...clean(r),id:r.id});
-  for(const r of (o.custody||[]))await pushRecord('meta',{...clean(r),id:custodyKey(r.id)});
+  for(const r of (o.custody||[]))await pushRecord('custody',custodyDoc(r));
   const st={...o.settings};delete st.id;
   await FB.api.setDoc(FB.api.doc(FB.db,'meta','settings'),st);
   toast('تم رفع النسخة');
@@ -637,20 +641,29 @@ function custodySync(r){
     custodyCash(r);
   });
 }
+/* مستند العهدة الواحد بيشيل حقول برنامج العروض (emp/value) وحقول برنامج المرتبات (uid/amount) مع بعض */
+function custodyDoc(r){
+  return {id:r.id,emp:String(r.emp||''),empUid:String(r.empUid||''),name:String(r.emp||''),item:String(r.name||''),
+    qty:toNum(r.qty)||1,unit:String(r.unit||''),value:toNum(r.value),amount:toNum(r.value),
+    date:r.date||today(),notes:String(r.notes||''),note:String(r.notes||''),cat:String(r.cat||''),
+    returned:String(r.returned||''),settle:String(r.settle||''),settleNote:String(r.settleNote||''),
+    settleAt:toNum(r.settleAt)||0,settleBy:String(r.settleBy||''),settleByName:String(r.settleByName||''),
+    cashId:r.id,src:'quotes',cats:expCats(),
+    by:r.by||FB.uid,byName:r.byName||meName(),at:toNum(r.at)||Date.now()};
+}
 function custodyPut(rec){
   const r=normCustody(clean(rec));r.by=r.by||FB.uid;r.byName=r.byName||meName();r.at=r.at||Date.now();
   const i=S.custody.findIndex(x=>x.id===r.id);if(i<0)S.custody.push(r);else S.custody[i]=r;
   if(localOnly())return lsSave();
-  cloudSet('meta',{...clean(r),id:custodyKey(r.id)});
-  custodySync(r);
+  cloudSet('custody',custodyDoc(r));
+  custodyCash(r);
   return true;
 }
 function custodyDel(id){
   const r=S.custody.find(x=>x.id===id);
   S.custody=S.custody.filter(x=>x.id!==id);
   if(localOnly())return lsSave();
-  cloudDel('meta',custodyKey(id));
-  if(r&&r.empUid){try{FB.api.deleteDoc(FB.api.doc(FB.db,'custody',id)).catch(()=>{})}catch(e){}}
+  cloudDel('custody',id);
   if(S.cash.some(c=>c.id===id))cashDel(id);
   return true;
 }
@@ -748,7 +761,8 @@ function startSync(){
   FB.api.onSnapshot(FB.api.doc(FB.db,'meta','settings'),snap=>{
     if(snap.exists()){S.settings=normSettings(snap.data());MIG={on:false}
       if(!FB.migrated&&needsMigrate()){FB.migrated=true;migrateLocal()}
-      else{setTimeout(()=>{if(AUTH.state==='ready'){repairMissing();retryPhotos();flushPhotoQueue()}},4000)}}
+      else{setTimeout(()=>{if(AUTH.state==='ready'){repairMissing();retryPhotos();flushPhotoQueue()}},4000)}
+      setTimeout(()=>{if(AUTH.state==='ready')migrateCollections()},2500)}
     else if(!FB.migrated){FB.migrated=true;migrateLocal()}
     softRender();
   },e=>syncError(e));
@@ -759,8 +773,7 @@ function startSync(){
     const ca=[],cu=[],su=[],pu=[],co=[],vi=[],bk=[],tr=[],cq=[];
     snap.docs.forEach(d=>{
       const id=d.id,data=d.data()||{};
-      if(id.indexOf('custody_')===0)cu.push(normCustody({...data,id:id.slice(8)}));
-      else if(id.indexOf('sup_')===0)su.push(normSup({...data,id:id.slice(4)}));
+      if(id.indexOf('sup_')===0)su.push(normSup({...data,id:id.slice(4)}));
       else if(id.indexOf('pur_')===0)pu.push(normPur({...data,id:id.slice(4)}));
       else if(id.indexOf('con_')===0)co.push(normCon({...data,id:id.slice(4)}));
       else if(id.indexOf('vis_')===0)vi.push(normVis({...data,id:id.slice(4)}));
@@ -768,7 +781,7 @@ function startSync(){
       else if(id.indexOf('chq_')===0)cq.push(normChq({...data,id:id.slice(4)}));
       else if(id.indexOf('perm_')===0)PERM[id.slice(5)]={sections:Array.isArray(data.sections)?data.sections:null};
     });
-    S.custody=cu;S.suppliers=su;S.purchases=pu;S.contracts=co;S.visits=vi;S.banks=bk;S.cheques=cq;softRender();
+    S.suppliers=su;S.purchases=pu;S.contracts=co;S.visits=vi;S.banks=bk;S.cheques=cq;softRender();
   },e=>{});
   // الخزينة مجموعة مستقلة: صاحب قسم الخزينة (أو المالك) بس بيقراها
   if(cashOK()){
@@ -796,7 +809,9 @@ function startSync(){
   },()=>{CUEXP=[]});
   // مستندات العهد المشتركة: قرار التسوية اللي بيتكتب من برنامج المرتبات بياخد الأولوية
   FB.api.onSnapshot(FB.api.collection(FB.db,'custody'),snap=>{
-    CUDOC={};snap.docs.forEach(d=>{CUDOC[d.id]=d.data()||{}});softRender();
+    CUDOC={};const list=[];
+    snap.docs.forEach(d=>{const v=d.data()||{};CUDOC[d.id]=v;list.push(normCustody({...v,id:d.id}))});
+    S.custody=list;softRender();
   },()=>{CUDOC={}});
   if(isOwner()){
     FB.api.onSnapshot(FB.api.collection(FB.db,'users'),snap=>{
@@ -812,9 +827,12 @@ function syncError(e){
   if(c==='permission-denied'){FB.err='permission';toast('السيرفر رفض الحفظ. راجع الصلاحيات أو كلم المسؤول.')}
   else{FB.err=c||'error';toast('تعذر الحفظ على السحابة. التغيير متسجل على الموبايل وهيترفع لما النت يرجع.')}
 }
+const AUDIT_COLS=['cash','custody','moves','perms'];
 async function pushRecord(col,rec){
   try{
     let data=clean(rec);
+    // كل حركة لازم تحمل وقت السيرفر نفسه (srvAt) — القواعد بتتحقق منه
+    if(AUDIT_COLS.indexOf(col)>=0)data.srvAt=FB.api.serverTimestamp();
     if(col==='moves'){
       data.by=FB.uid;data.byName=meName();data.at=FB.api.serverTimestamp();
       data.qty=toNum(data.qty);if(!data.type)data.type='in';
@@ -825,7 +843,13 @@ async function pushRecord(col,rec){
     if(col==='meta')await FB.api.setDoc(FB.api.doc(FB.db,'meta',rec.id||'settings'),data);
     else await FB.api.setDoc(FB.api.doc(FB.db,col,rec.id),data);
     return true;
-  }catch(e){console.error('push failed',col,rec&&rec.id,e);return false}
+  }catch(e){console.error('push failed',col,rec&&rec.id,e);
+    const code=String((e&&(e.code||e.message))||'');
+    if(code.indexOf('permission-denied')>=0||code.indexOf('Missing or insufficient')>=0){
+      FB.err='perm';
+      toast('مش مسموح: الحفظ ده محتاج إذن المالك. الكلام اتسجل عندك على الموبايل ومحتاج موافقته.');
+    }
+    return false}
 }
 async function cloudSet(col,rec){
   const ok=await pushRecord(col,rec);
@@ -933,7 +957,7 @@ async function migrateLocal(){
     }
   }
   for(const r of (L.cash||[])){const ok=await pushRecord('cash',{...clean(r),id:r.id});done++;if(!ok)fail++;MIG.done=done;MIG.failed=fail}
-  for(const r of (L.custody||[])){const ok=await pushRecord('meta',{...clean(r),id:custodyKey(r.id)});done++;if(!ok)fail++;MIG.done=done;MIG.failed=fail}
+  for(const r of (L.custody||[])){const ok=await pushRecord('custody',custodyDoc(r));done++;if(!ok)fail++;MIG.done=done;MIG.failed=fail}
   await migratePhotos(L);
   if(!fail){
     const okS=await pushRecord('meta',{id:'settings',...L.settings});
@@ -961,6 +985,84 @@ async function migratePhotos(L){
     }catch(e){console.error('photo migrate',e)}
   }
 }
+/* ============ ترحيل مرة واحدة: الخزينة والعهد والصلاحيات لمجموعات مستقلة ============
+   بيحصل على تليفون المالك، مرة واحدة، وبعد نسخة احتياطية. آمن لو اتكرر. */
+const MIGR2_KEY='quotes-colls-'+FIREBASE_CONFIG.projectId;
+let MIGR2={on:false,step:'',done:0,total:0,failed:0,needBackup:false,err:'',finished:false,ok:0};
+function backupAge(){try{const t=+localStorage.getItem('quotes-backup-at')||0;return t?Date.now()-t:Infinity}catch(e){return Infinity}}
+function migr2Done(){try{return localStorage.getItem(MIGR2_KEY)==='done'}catch(e){return false}}
+async function migrateCollections(){
+  if(!CLOUD||localOnly()||!isOwner()||MIGR2.on||MIGR2.finished||migr2Done())return;
+  MIGR2.finished=true;
+  if(backupAge()>48*3600*1000){MIGR2={...MIGR2,on:true,needBackup:true,step:'محتاج نسخة احتياطية الأول'};softRender();return}
+  MIGR2={on:true,needBackup:false,step:'بنقرا المستندات القديمة…',done:0,total:0,failed:0,err:'',finished:true,ok:0};softRender();
+  let cashDocs=[],custDocs=[],permDocs=[];
+  try{
+    const snap=await FB.api.getDocs(FB.api.collection(FB.db,'meta'));
+    snap.docs.forEach(d=>{const id=d.id,data=d.data()||{};
+      if(id.indexOf('cash_')===0)cashDocs.push([id.slice(5),data]);
+      else if(id.indexOf('custody_')===0)custDocs.push([id.slice(8),data]);
+      else if(id.indexOf('perm_')===0)permDocs.push([id.slice(5),data]);});
+  }catch(e){MIGR2={...MIGR2,on:false,err:'مش قدرت أقرا المستندات القديمة'};softRender();return}
+  const total=cashDocs.length+custDocs.length+permDocs.length;
+  if(!total){try{localStorage.setItem(MIGR2_KEY,'done')}catch(e){}MIGR2={...MIGR2,on:false};softRender();return}
+  MIGR2.total=total;MIGR2.step='بنكتب في المجموعات الجديدة…';softRender();
+  const bump=(ok)=>{MIGR2.done++;if(ok)MIGR2.ok++;else MIGR2.failed++;if(MIGR2.done%5===0)softRender()};
+  // 1) الخزينة
+  for(const [id,data] of cashDocs){
+    const rec=normCash({...data,id});
+    const ok=await pushRecord('cash',{...clean(rec),by:data.by||FB.uid,byName:data.byName||'',at:data.at||Date.now()});
+    let good=false;
+    if(ok){try{const chk=await FB.api.getDoc(FB.api.doc(FB.db,'cash',id));
+      good=chk.exists()&&toNum(chk.data().amount)===toNum(rec.amount)&&String(chk.data().date||'')===String(rec.date||'')}catch(e){good=false}}
+    bump(good);
+  }
+  // 2) العهد
+  for(const [id,data] of custDocs){
+    const rec=normCustody({...data,id});
+    const doc={...custodyDoc(rec),by:data.by||FB.uid,byName:data.byName||'',at:toNum(data.at)||Date.now()};
+    const ok=await pushRecord('custody',doc);
+    let good=false;
+    if(ok){try{const chk=await FB.api.getDoc(FB.api.doc(FB.db,'custody',id));
+      good=chk.exists()&&toNum(chk.data().amount)===toNum(rec.value)}catch(e){good=false}}
+    bump(good);
+  }
+  // 3) الصلاحيات
+  for(const [uid,data] of permDocs){
+    const ok=await pushRecord('perms',{id:uid,sections:Array.isArray(data.sections)?data.sections:[],active:data.active!==false,by:data.by||FB.uid,byName:data.byName||'',at:toNum(data.at)||Date.now()});
+    let good=false;
+    if(ok){try{const chk=await FB.api.getDoc(FB.api.doc(FB.db,'perms',uid));good=chk.exists()}catch(e){good=false}}
+    bump(good);
+  }
+  // 4) مسح المستندات القديمة — بس اللي اتأكد إنها اتكتبت
+  if(!MIGR2.failed){
+    MIGR2.step='بنمسح المستندات القديمة…';softRender();
+    for(const [id] of cashDocs){try{await FB.api.deleteDoc(FB.api.doc(FB.db,'meta','cash_'+id))}catch(e){}}
+    for(const [id] of custDocs){try{await FB.api.deleteDoc(FB.api.doc(FB.db,'meta','custody_'+id))}catch(e){}}
+    for(const [uid] of permDocs){try{await FB.api.deleteDoc(FB.api.doc(FB.db,'meta','perm_'+uid))}catch(e){}}
+    try{await FB.api.setDoc(FB.api.doc(FB.db,'meta','migr2'),{done:true,at:FB.api.serverTimestamp(),cash:cashDocs.length,custody:custDocs.length,perms:permDocs.length,by:FB.uid})}catch(e){}
+    try{localStorage.setItem(MIGR2_KEY,'done')}catch(e){}
+    MIGR2={...MIGR2,on:false};toast('تم ترحيل الخزينة والعهد والصلاحيات');
+  }else{
+    MIGR2={...MIGR2,err:'فيه '+dig(MIGR2.failed)+' مستند ما اترحلش. القديم لسه موجود زي ما هو — مفيش حاجة ضاعت.'};
+  }
+  softRender();
+}
+function migr2HTML(){
+  const p=MIGR2.total?Math.min(100,Math.round(MIGR2.done*100/MIGR2.total)):0;
+  if(MIGR2.needBackup)return `<div class="wrap"><div class="card" style="margin-top:46px;text-align:center">
+   <h2>نسخة احتياطية قبل الترحيل</h2>
+   <div class="note">قبل ما ننقل الخزينة والعهد والصلاحيات لمكانها الجديد، لازم نسخة احتياطية كاملة على جهازك.</div>
+   <div class="btns"><button class="btn pri" data-act="migr2Backup">حفظ نسخة احتياطية</button></div>
+   <div class="note">بعد الحفظ الترحيل بيكمل لوحده.</div></div></div>`;
+  return `<div class="wrap"><div class="card" style="margin-top:46px;text-align:center">
+   <h2>بنرحّل الخزينة والعهد والصلاحيات</h2>
+   <div class="note">${esc(MIGR2.step||'')} — ${dig(MIGR2.done)} من ${dig(MIGR2.total)}</div>
+   <div style="height:10px;background:#dbe6ec;border-radius:6px;overflow:hidden;margin:14px 0"><div style="height:100%;width:${p}%;background:#0a6c8b"></div></div>
+   ${MIGR2.err?`<div class="warnbox">${esc(MIGR2.err)}</div>`:''}
+   <div class="note">متقفلش البرنامج دلوقتي.</div></div></div>`;
+}
+
 function migHTML(){
   const p=MIG.total?Math.min(100,Math.round(MIG.done*100/MIG.total)):0;
   return `<div class="wrap"><div class="card" style="margin-top:46px;text-align:center">
@@ -1284,7 +1386,7 @@ function savePerm(uid,secs){
   const list=allSections().filter(k=>secs.indexOf(k)>=0);
   PERM[uid]={sections:list};
   if(localOnly())return true;
-  cloudSet('meta',{id:'perm_'+uid,sections:list,by:FB.uid,at:Date.now()});
+  cloudSet('perms',{id:uid,sections:list,active:true,by:FB.uid,byName:meName(),at:Date.now()});
   return true;
 }
 /* ============ المستخدمون والتوقيعات ============ */
@@ -1358,6 +1460,7 @@ function nav(){
 function render(){
   try{
     if(AUTH.state!=='ready'&&AUTH.state!=='local'){$('#app').innerHTML=gateHTML();return}
+    if(MIGR2.on&&AUTH.state==='ready'){$('#app').innerHTML=migr2HTML();return}
     if(MIG.on&&AUTH.state==='ready'){$('#app').innerHTML=migHTML();return}
     if(AUTH.state==='ready'&&!canSee(V2S[view.name]||'quotes')){view.name=firstSection();view.id=null}
     let h='';
@@ -3282,6 +3385,7 @@ function mvOpen(type){
   MV={type,date:today(),qty:'',whId:WH?WH.id:S.warehouses[0].id,note:''};render();
 }
 function backupPayload(){
+  try{localStorage.setItem('quotes-backup-at',String(Date.now()))}catch(e){}
   return {v:3,settings:S.settings,customers:S.customers,quotes:S.quotes,ledger:S.ledger,warehouses:S.warehouses,items:S.items,moves:S.moves,cash:S.cash,custody:S.custody,suppliers:S.suppliers,purchases:S.purchases,contracts:S.contracts,visits:S.visits,banks:S.banks,transfers:S.transfers,cheques:S.cheques};
 }
 async function backupFull(btn){
@@ -3503,7 +3607,7 @@ const acts={
     const u=roster().find(x=>x.uid===d.id);if(!u)return;
     confirmTap(b,async()=>{
       ROSTER=roster().filter(x=>x.uid!==d.id);await saveRoster();
-      try{await cloudDel('meta','perm_'+d.id);await cloudDel('meta','sig_'+d.id)}catch(e){}
+      try{await cloudDel('perms',d.id);await cloudDel('meta','perm_'+d.id);await cloudDel('meta','sig_'+d.id)}catch(e){}
       delete SIGS[d.id];
       toast('اتشال من البرنامج. الحساب نفسه لسه موجود في فايربيز');render();
     });
@@ -3637,6 +3741,7 @@ const acts={
   cuDel(d,b){confirmTap(b,()=>{custodyDel(d.id);CU=null;toast('تم حذف العهد');go('custody')})},
   async backupFull(d,b){await backupFull(b)},
   async backup(){await saveFile(`نسخة-احتياطية-${today()}.json`,JSON.stringify(backupPayload()))},
+  async migr2Backup(){await saveFile(`نسخة-احتياطية-${today()}.json`,JSON.stringify(backupPayload()));MIGR2={...MIGR2,on:false,needBackup:false,finished:false};setTimeout(()=>migrateCollections(),300);softRender()},
   restore(){$('#importfile').click()}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b||b.tagName==='SELECT')return;const f=acts[b.dataset.act];if(f)f(b.dataset,b)});
