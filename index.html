@@ -310,6 +310,10 @@ input:focus,select:focus,textarea:focus{background:var(--surface);border-color:v
 .ucard .uemail{font-size:12.5px;color:var(--muted);text-align:left;direction:ltr}
 .ucard .uchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
 .usync-btns{display:flex;gap:8px;flex-wrap:wrap}
+#updbar{position:fixed;top:0;left:0;right:0;z-index:9999;display:flex;align-items:center;justify-content:center;gap:10px;
+  background:var(--navy);color:#fff;font-size:12.5px;font-weight:600;padding:8px 12px;box-shadow:0 2px 10px rgba(0,0,0,.18)}
+body.hasupd{padding-top:40px}
+#updbar button{background:#fff;color:var(--navy);border:0;border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:700}
 </style>
 
 </head><body>
@@ -460,6 +464,74 @@ function saveSettings(){
   if(localOnly())return lsSave();
   cloudSet('meta',{id:'settings',...clean(S.settings)});return true;
 }
+/* ================= التحديث التلقائي =================
+   الفكرة: نسأل عن رقم النسخة، ولما يبقى فيه جديد بنستنى «لحظة آمنة»:
+   مفيش إدخال جاري، مفيش كتابة شغالة، مفيش كتابة فشلت، ومفيش تأكيد مستني.
+   في الخلفية بنأجل، وأول ما يرجع للواجهة بنحدّث. */
+const APP_V=45;
+let UPD={avail:0,pending:false,bar:false,busy:0,timer:null};
+function updInputsDirty(){
+  try{
+    const els=document.querySelectorAll('#app input,#app textarea,#app select');
+    for(let i=0;i<els.length;i++){
+      const el=els[i];
+      if(el.type==='checkbox'||el.type==='radio'||el.readOnly||el.disabled)continue;
+      if(String(el.value==null?'':el.value).trim()!=='')return true;
+    }
+    if(document.querySelector('[data-armed]'))return true;
+    return false;
+  }catch(e){return true}
+}
+function updCan(){
+  if(UPD.busy>0)return false;          // فيه حفظ شغّال
+  if(FB.err)return false;              // فيه كتابة فشلت — ممكن يكون فيه حاجة في الذاكرة بس
+  if(updInputsDirty())return false;    // فيه إدخال جاري
+  return true;
+}
+function updBar(){
+  let el=document.getElementById('updbar');
+  if(!UPD.bar){if(el&&el.parentNode)el.parentNode.removeChild(el);try{document.body.classList.remove('hasupd')}catch(e){};return}
+  try{document.body.classList.add('hasupd')}catch(e){}
+  if(!el){el=document.createElement('div');el.id='updbar';document.body.appendChild(el)}
+  el.innerHTML='<span>فيه تحديث جديد للبرنامج</span><button type="button" id="updbtn">حدّث دلوقتي</button>';
+  const b=el.querySelector('#updbtn');
+  if(b)b.onclick=function(){
+    if(!updCan()){toast('خلّص اللي في إيدك الأول — فيه كلام لسه ما اتحفظش');return}
+    try{localStorage.setItem('quotes-upd-v',String(UPD.avail));localStorage.setItem('quotes-upd-at',String(Date.now()))}catch(e){}
+    updReload();
+  };
+}
+function updReload(){location.reload()}
+function updApply(){
+  if(!UPD.avail)return;
+  if(document.visibilityState!=='visible'){UPD.pending=true;return}
+  if(!updCan()){UPD.bar=true;updBar();return}
+  let lastV=0,lastAt=0;
+  try{lastV=+localStorage.getItem('quotes-upd-v')||0;lastAt=+localStorage.getItem('quotes-upd-at')||0}catch(e){}
+  if(lastV===UPD.avail&&(Date.now()-lastAt)<10*60*1000)return;   // حماية من اللوب
+  UPD.bar=false;updBar();
+  try{localStorage.setItem('quotes-upd-v',String(UPD.avail));localStorage.setItem('quotes-upd-at',String(Date.now()))}catch(e){}
+  updReload();
+}
+async function updCheck(){
+  if(!CLOUD||AUTH.state!=='ready')return;
+  try{
+    const r=await fetch('version.json?t='+Date.now(),{cache:'no-store'});
+    if(r.ok){const j=await r.json();if(+j.v>APP_V){UPD.avail=+j.v}}
+  }catch(e){}
+  try{const reg=await navigator.serviceWorker.getRegistration();if(reg)reg.update()}catch(e){}
+  updApply();
+}
+function updStart(){
+  if(UPD.timer)return;
+  UPD.timer=setInterval(updCheck,5*60*1000);
+  setTimeout(updCheck,20000);
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible'){updApply();updCheck()}
+    else if(UPD.avail){UPD.pending=true}
+  });
+  window.addEventListener('online',function(){updCheck()});
+}
 function softRender(){const a=document.activeElement;if(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$('#app').contains(a))return;render()}
 async function initStore(){
   lsLoad();LOCAL_SNAP=clean(S);
@@ -494,6 +566,7 @@ async function initStore(){
       if(L&&(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length)&&localStorage.getItem(key)!=='done')MIG={on:true,done:0,total:0,failed:0,err:''};
     }catch(e){}
     render();startSync();
+    try{updStart()}catch(e){}
   });
 }
 
@@ -850,6 +923,7 @@ function syncError(e){
 }
 const AUDIT_COLS=['cash','custody','moves','perms','transfers'];
 async function pushRecord(col,rec){
+  UPD.busy++;
   try{
     let data=clean(rec);
     // كل حركة لازم تحمل وقت السيرفر نفسه (srvAt) — القواعد بتتحقق منه
@@ -869,13 +943,16 @@ async function pushRecord(col,rec){
     if(code.indexOf('permission-denied')>=0||code.indexOf('Missing or insufficient')>=0){
       FB.err='perm';
       toast('مش مسموح: الحفظ ده محتاج إذن المالك. الكلام اتسجل عندك على الموبايل ومحتاج موافقته.');
+    }else{
+      toast('التغيير ده ما اتحفظش — جرّب تاني');
     }
     return false}
+  finally{UPD.busy=Math.max(0,UPD.busy-1)}
 }
 async function cloudSet(col,rec){
   const ok=await pushRecord(col,rec);
   if(ok){syncOk()}
-  else{FB.err='write';toast('تعذر الحفظ على السحابة. اتأكد من النت وحاول تاني.')}
+  else{FB.err='write'}
 }
 async function cloudDel(col,id){
   try{await FB.api.deleteDoc(FB.api.doc(FB.db,col,id));syncOk()}catch(e){syncError(e)}
@@ -1617,6 +1694,7 @@ function render(){
     if(v==='supstmt')refreshSupStmt();
     if(v==='quote'){refreshPreview()}
     if(v==='statement')refreshStmt();
+    try{updBar()}catch(e){}
   }catch(e){console.error(e);toast('تعذر عرض هذه الصفحة. ارجع للقائمة وحاول مرة أخرى.')}
 }
 function go(name,id){view.name=name;view.id=id||null;render();window.scrollTo(0,0)}
@@ -2249,9 +2327,15 @@ function expCatFormView(){
 }
 
 /* ----- settings ----- */
+function verCard(){
+  return `<div class="card"><h2>النسخة</h2>
+   <div class="note">رقم النسخة على الجهاز ده: <b>${APP_V}</b></div>
+   <div class="note">البرنامج بيحدّث نفسه لوحده أول ما تبقى فيه نسخة جديدة، وأول ما تخلص اللي في إيدك.</div></div>`;
+}
 function accountView(){
   const secs=mySections().map(k=>{const f=SECTIONS.find(x=>x[0]===k);return f?f[1]:''}).filter(Boolean);
   return bar('حسابي')+`<div class="stack">
+  ${verCard()}
   <div class="card"><h2>الحساب</h2>
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
    <div class="spec"><span>البريد</span><b dir="ltr">${esc(FB.email||'')}</b></div>
@@ -2361,6 +2445,7 @@ function settingsView(){
   if(CLOUD&&!isOwner())return accountView();
   return bar('الإعدادات')+`<div class="stack">
   ${usersCard()}
+  ${verCard()}
   ${migrStatusCard()}
   ${sigCard()}
   ${CLOUD?'':`<div class="warnbox" style="width:100%">البيانات تُحفظ على هذا الجهاز فقط. خذ نسخة احتياطية من الأسفل بانتظام، وقبل مسح بيانات المتصفح أو تغيير الهاتف.</div>`}
