@@ -663,7 +663,7 @@ const COLS=['customers','quotes','ledger','warehouses','items','moves'];
 /* ================= الشركات =================
    كل سجل بيلزمه شركة. تحويل المسار بيحصل في مكان واحد (installTenantPaths)
    فباقي الكود بيكتب أسماء المجموعات زي ما هو، والتحويل بيضيف companies/{CID}. */
-let CID='', CNAME='', COYS=[], MEM=null, PO=false;
+let CID='', CNAME='', COYS=[], COYS_DOC=false, MEM=null, PO=false;
 const TENANT_COLS={customers:1,quotes:1,ledger:1,warehouses:1,items:1,moves:1,cash:1,custody:1,
   custody_expenses:1,transfers:1,photos:1,store:1,attendance:1,advances:1,chat:1,tasks:1,
   sites:1,reports:1,payroll:1,expenseReports:1,records:1,settings:1};
@@ -700,7 +700,7 @@ async function resolveCompany(uid){
   let saved='';try{saved=localStorage.getItem('quotes-cid')||''}catch(e){}
   try{
     const d=await FB.api.getDoc(FB.api.doc(FB.db,'memberships',uid));
-    if(d.exists()){const v=d.data()||{};COYS=(Array.isArray(v.list)?v.list:[]).map(x=>({cid:String((x&&x.cid)||''),name:String((x&&x.name)||''),role:String((x&&x.role)||'')})).filter(x=>x.cid)}
+    if(d.exists()){const v=d.data()||{};COYS=(Array.isArray(v.list)?v.list:[]).map(x=>({cid:String((x&&x.cid)||''),name:String((x&&x.name)||''),role:String((x&&x.role)||'')})).filter(x=>x.cid);COYS_DOC=true}
   }catch(e){}
   if(!COYS.length){
     try{const sn=await FB.api.getDocs(FB.api.collection(FB.db,'companies'));sn.docs.forEach(d=>COYS.push({cid:d.id,name:String((d.data()||{}).name||''),role:''}))}catch(e){}
@@ -740,12 +740,13 @@ async function healOwnerMember(){
     const role=String(MEM.role||'');
     if(role==='owner'){PO=true;if(FB.me)FB.me.platformOwner=true;return}
     if(role!=='admin')return;
-    const list=(COYS||[]).filter(x=>x.cid).map(x=>({cid:x.cid,name:x.name,role:x.cid===CID?'owner':x.role}));
-    try{await FB.api.setDoc(FB.api.doc(FB.db,'memberships',FB.uid),{list:list});COYS=list}
-    catch(e){return}                 /* مش مالك برنامج — عادي، مفيش تصحيح */
-    PO=true;
-    try{await FB.api.setDoc(FB.api.doc(FB.db,'companies',CID,'members',FB.uid),{role:'owner'},{merge:true})}catch(e){}
-    MEM.role='owner';
+    /* الكتابة على صفّي أنا بدور «مالك» مسموحة لمالك البرنامج بس (c_isOwner)،
+       فأي رفض هنا معناه إنه مش مالك برنامج — ومنلمسش أي حاجة. */
+    try{await FB.api.setDoc(FB.api.doc(FB.db,'companies',CID,'members',FB.uid),{role:'owner'},{merge:true})}
+    catch(e){return}
+    PO=true;MEM.role='owner';
+    if(COYS_DOC){try{const list=(COYS||[]).filter(x=>x.cid).map(x=>({cid:x.cid,name:x.name,role:x.cid===CID?'owner':x.role}));
+        await FB.api.setDoc(FB.api.doc(FB.db,'memberships',FB.uid),{list:list});COYS=list}catch(e){}}
     FB.me=meFromData(FB.uid,MEM);FB.me.platformOwner=true;softRender();
   }catch(e){}
 }
