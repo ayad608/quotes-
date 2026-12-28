@@ -537,10 +537,10 @@ async function loadMe(uid){
   try{const d=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));if(d.exists())v=d.data()||{}}catch(e){}
   if(!v){
     /* الموظفين اللي بيتعملوا من جوه التطبيق مالهمش مستند في users.
-       الدور هنا editor دايمًا: المالك بس اللي بييجي من users عشان محدش يرقّي نفسه. */
+       الدور بييجي من users_index — والقواعد بتخلي كتابته للمالك بس، فمفيش ترقية من غير سطر مكتوب. */
     const idx=await getMeta('users_index');
     const row=idx&&Array.isArray(idx.list)?idx.list.find(x=>x&&x.uid===uid):null;
-    if(row)v={name:row.name||'',role:'editor',active:row.active!==false};
+    if(row)v={name:row.name||'',role:(row.role||'editor'),active:row.active!==false};
   }
   if(!v)throw new Error('nomember');
   if(v.active===false)throw new Error('inactive');
@@ -770,7 +770,7 @@ function startSync(){
     if(snap.exists()){FB.me=meFromData(FB.uid,snap.data()||{});softRender()}
   },()=>{});
   FB.api.onSnapshot(FB.api.collection(FB.db,'meta'),snap=>{
-    const ca=[],cu=[],su=[],pu=[],co=[],vi=[],bk=[],tr=[],cq=[];
+    const ca=[],cu=[],su=[],pu=[],co=[],vi=[],bk=[],tr=[],cq=[],lc=[],ld=[];
     snap.docs.forEach(d=>{
       const id=d.id,data=d.data()||{};
       if(id.indexOf('sup_')===0)su.push(normSup({...data,id:id.slice(4)}));
@@ -780,14 +780,17 @@ function startSync(){
       else if(id.indexOf('bank_')===0)bk.push(normBank({...data,id:id.slice(5)}));
       else if(id.indexOf('chq_')===0)cq.push(normChq({...data,id:id.slice(4)}));
       else if(id.indexOf('perm_')===0)PERM[id.slice(5)]={sections:Array.isArray(data.sections)?data.sections:null};
+      else if(id.indexOf('cash_')===0)lc.push(normCash({...data,id:id.slice(5)}));
+      else if(id.indexOf('custody_')===0)ld.push(normCustody({...data,id:id.slice(8)}));
     });
-    S.suppliers=su;S.purchases=pu;S.contracts=co;S.visits=vi;S.banks=bk;S.cheques=cq;softRender();
+    S.suppliers=su;S.purchases=pu;S.contracts=co;S.visits=vi;S.banks=bk;S.cheques=cq;
+    OLD_CASH=lc;OLD_CUST=ld;applyMerge();softRender();
   },e=>{});
   // الخزينة مجموعة مستقلة: صاحب قسم الخزينة (أو المالك) بس بيقراها
   if(cashOK()){
     FB.api.onSnapshot(FB.api.collection(FB.db,'cash'),snap=>{
-      S.cash=snap.docs.map(d=>normCash({...d.data(),id:d.id}));softRender();
-    },e=>{S.cash=[];softRender()});
+      NEW_CASH=snap.docs.map(d=>normCash({...d.data(),id:d.id}));CASH_DENIED=false;applyMerge();softRender();
+    },e=>{CASH_DENIED=true;NEW_CASH=[];applyMerge();softRender()});
   }
   // التحويلات: صاحب الخزينة بيشوف الكل؛ صاحب البنوك بيشوف تحويلات البنك/بنك بس
   if(cashOK()){
@@ -811,9 +814,13 @@ function startSync(){
   FB.api.onSnapshot(FB.api.collection(FB.db,'custody'),snap=>{
     CUDOC={};const list=[];
     snap.docs.forEach(d=>{const v=d.data()||{};CUDOC[d.id]=v;list.push(normCustody({...v,id:d.id}))});
-    S.custody=list;softRender();
-  },()=>{CUDOC={}});
+    NEW_CUST=list;CUST_DENIED=false;applyMerge();softRender();
+  },()=>{CUST_DENIED=true;CUDOC={};NEW_CUST=[];applyMerge();softRender()});
   if(isOwner()){
+    FB.api.onSnapshot(FB.api.collection(FB.db,'perms'),snap=>{
+      snap.docs.forEach(d=>{const v=d.data()||{};PERM[d.id]={sections:Array.isArray(v.sections)?v.sections:null,active:v.active!==false}});
+      softRender();
+    },()=>{});
     FB.api.onSnapshot(FB.api.collection(FB.db,'users'),snap=>{
       S.users=snap.docs.map(d=>{const v=d.data()||{};return {uid:d.id,name:String(v.name||''),email:String(v.email||''),role:String(v.role||''),active:v.active!==false}});
       softRender();
@@ -827,7 +834,7 @@ function syncError(e){
   if(c==='permission-denied'){FB.err='permission';toast('السيرفر رفض الحفظ. راجع الصلاحيات أو كلم المسؤول.')}
   else{FB.err=c||'error';toast('تعذر الحفظ على السحابة. التغيير متسجل على الموبايل وهيترفع لما النت يرجع.')}
 }
-const AUDIT_COLS=['cash','custody','moves','perms'];
+const AUDIT_COLS=['cash','custody','moves','perms','transfers'];
 async function pushRecord(col,rec){
   try{
     let data=clean(rec);
@@ -990,9 +997,13 @@ async function migratePhotos(L){
 const MIGR2_KEY='quotes-colls-'+FIREBASE_CONFIG.projectId;
 let MIGR2={on:false,step:'',done:0,total:0,failed:0,needBackup:false,err:'',finished:false,ok:0};
 function backupAge(){try{const t=+localStorage.getItem('quotes-backup-at')||0;return t?Date.now()-t:Infinity}catch(e){return Infinity}}
+let MIGR_STATUS={checked:false,marker:false,oldCash:0,oldCust:0,newCash:0,newCust:0,note:''};
 function migr2Done(){try{return localStorage.getItem(MIGR2_KEY)==='done'}catch(e){return false}}
 async function migrateCollections(){
-  if(!CLOUD||localOnly()||!isOwner()||MIGR2.on||MIGR2.finished||migr2Done())return;
+  if(!CLOUD||localOnly()||MIGR2.on||MIGR2.finished||migr2Done())return;
+  /* مش لازم يكون «مالك» بالاسم: أي حد بيقدر يشوف الخزينة أو العهد بيحاول، والقواعد هي اللي بتحكم.
+     كده لو مستند المالك فيه دور مختلف، الترحيل مايقفش بسكوت. */
+  if(!(isOwner()||canSee('cash')||canSee('custody')))return;
   MIGR2.finished=true;
   if(backupAge()>48*3600*1000){MIGR2={...MIGR2,on:true,needBackup:true,step:'محتاج نسخة احتياطية الأول'};softRender();return}
   MIGR2={on:true,needBackup:false,step:'بنقرا المستندات القديمة…',done:0,total:0,failed:0,err:'',finished:true,ok:0};softRender();
@@ -1003,9 +1014,23 @@ async function migrateCollections(){
       if(id.indexOf('cash_')===0)cashDocs.push([id.slice(5),data]);
       else if(id.indexOf('custody_')===0)custDocs.push([id.slice(8),data]);
       else if(id.indexOf('perm_')===0)permDocs.push([id.slice(5),data]);});
-  }catch(e){MIGR2={...MIGR2,on:false,err:'مش قدرت أقرا المستندات القديمة'};softRender();return}
+  }catch(e){MIGR2={...MIGR2,on:true,review:true,step:'محتاج مراجعة',err:'مش قدرت أقرا المستندات القديمة من السيرفر (صلاحية). مفيش حاجة اتغيرت ومفيش حاجة اتمسحت.'};softRender();return}
+  /* علامة الترحيل على السيرفر أهم من علامة الجهاز: لو موجودة يبقى خلص خلاص */
+  let marker=null;
+  try{const md=await FB.api.getDoc(FB.api.doc(FB.db,'meta','migr2'));marker=md.exists()?(md.data()||{}):null}catch(e){marker=null}
+  if(marker&&marker.done){
+    MIGR_STATUS={checked:true,marker:true,oldCash:cashDocs.length,oldCust:custDocs.length,newCash:(NEW_CASH||[]).length,newCust:(NEW_CUST||[]).length,note:''};
+    try{localStorage.setItem(MIGR2_KEY,'done')}catch(e){}MIGR2={...MIGR2,on:false,review:false};softRender();return}
   const total=cashDocs.length+custDocs.length+permDocs.length;
-  if(!total){try{localStorage.setItem(MIGR2_KEY,'done')}catch(e){}MIGR2={...MIGR2,on:false};softRender();return}
+  if(!total){
+    /* مفيش مستندات قديمة ≠ الترحيل تم — بس ده كمان مش عطل:
+       ممكن تكون الخزينة جديدة من الأول. منقفلش البرنامج، بنسجل الحالة ونقولها مرة. */
+    const nC=(NEW_CASH||[]).length,nU=(NEW_CUST||[]).length;
+    MIGR_STATUS={checked:true,marker:false,oldCash:0,oldCust:0,newCash:nC,newCust:nU,
+      note:'مفيش مستندات قديمة للترحيل، ومفيش سجل ترحيل على السيرفر. الخزينة الجديدة فيها '+dig(nC)+' حركة، والعهد '+dig(nU)+'.'};
+    MIGR2={...MIGR2,on:false,review:false,finished:true};
+    try{if(!sessionStorage.getItem('migr2-note')){sessionStorage.setItem('migr2-note','1');toast('مفيش مستندات قديمة للترحيل — الخزينة دي جديدة')}}catch(e){}
+    softRender();return}
   MIGR2.total=total;MIGR2.step='بنكتب في المجموعات الجديدة…';softRender();
   const bump=(ok)=>{MIGR2.done++;if(ok)MIGR2.ok++;else MIGR2.failed++;if(MIGR2.done%5===0)softRender()};
   // 1) الخزينة
@@ -1034,6 +1059,20 @@ async function migrateCollections(){
     if(ok){try{const chk=await FB.api.getDoc(FB.api.doc(FB.db,'perms',uid));good=chk.exists()}catch(e){good=false}}
     bump(good);
   }
+  // 3.5) مطابقة المجموع قبل أي مسح: مجموع القديم لازم يساوي مجموع اللي اترحل
+  if(!MIGR2.failed){
+    const legacySum=cashDocs.reduce((a,x)=>a+toNum(x[1]&&x[1].amount),0);
+    let newSum=0,sumOk=true;
+    try{
+      const cs=await FB.api.getDocs(FB.api.collection(FB.db,'cash'));
+      const ids={};cashDocs.forEach(x=>{ids[x[0]]=1});
+      cs.docs.forEach(d=>{if(ids[d.id])newSum+=toNum((d.data()||{}).amount)});
+    }catch(e){sumOk=false}
+    if(!sumOk){
+      MIGR2={...MIGR2,on:true,review:true,err:'مش قدرت أطابق مجموع الخزينة بعد الكتابة. القديم لسه زي ما هو — راجع قبل أي حاجة.'};softRender();return}
+    if(Math.abs(newSum-legacySum)>0.009){
+      MIGR2={...MIGR2,on:true,review:true,err:'المجموع مش مطابق: القديم '+dig(legacySum)+' والجديد '+dig(newSum)+'. مفيش حاجة اتمسحت — راجع قبل أي حاجة.'};softRender();return}
+  }
   // 4) مسح المستندات القديمة — بس اللي اتأكد إنها اتكتبت
   if(!MIGR2.failed){
     MIGR2.step='بنمسح المستندات القديمة…';softRender();
@@ -1042,14 +1081,20 @@ async function migrateCollections(){
     for(const [uid] of permDocs){try{await FB.api.deleteDoc(FB.api.doc(FB.db,'meta','perm_'+uid))}catch(e){}}
     try{await FB.api.setDoc(FB.api.doc(FB.db,'meta','migr2'),{done:true,at:FB.api.serverTimestamp(),cash:cashDocs.length,custody:custDocs.length,perms:permDocs.length,by:FB.uid})}catch(e){}
     try{localStorage.setItem(MIGR2_KEY,'done')}catch(e){}
-    MIGR2={...MIGR2,on:false};toast('تم ترحيل الخزينة والعهد والصلاحيات');
+    MIGR_STATUS={checked:true,marker:true,oldCash:cashDocs.length,oldCust:custDocs.length,newCash:(NEW_CASH||[]).length,newCust:(NEW_CUST||[]).length,note:''};
+    MIGR2={...MIGR2,on:false,review:false};toast('تم ترحيل الخزينة والعهد والصلاحيات');
   }else{
-    MIGR2={...MIGR2,err:'فيه '+dig(MIGR2.failed)+' مستند ما اترحلش. القديم لسه موجود زي ما هو — مفيش حاجة ضاعت.'};
+    MIGR2={...MIGR2,on:true,review:true,err:'فيه '+dig(MIGR2.failed)+' مستند ما اترحلش. القديم لسه موجود زي ما هو — مفيش حاجة ضاعت.'};
   }
   softRender();
 }
 function migr2HTML(){
   const p=MIGR2.total?Math.min(100,Math.round(MIGR2.done*100/MIGR2.total)):0;
+  if(MIGR2.review)return `<div class="wrap"><div class="card" style="margin-top:46px">
+   <h2>محتاج مراجعة</h2>
+   <div class="warnbox" style="width:100%">${esc(MIGR2.err||'')}</div>
+   <div class="note">مفيش أي بيانات اتمسحت. راجع الخزينة والعهد، ولو الأرقام صح كمّل عادي.</div>
+   <div class="btns"><button class="btn pri" data-act="migr2Ack">راجعت، تمام</button><button class="btn soft" data-act="migr2Ack">عرض البرنامج</button></div></div></div>`;
   if(MIGR2.needBackup)return `<div class="wrap"><div class="card" style="margin-top:46px;text-align:center">
    <h2>نسخة احتياطية قبل الترحيل</h2>
    <div class="note">قبل ما ننقل الخزينة والعهد والصلاحيات لمكانها الجديد، لازم نسخة احتياطية كاملة على جهازك.</div>
@@ -1059,7 +1104,7 @@ function migr2HTML(){
    <h2>بنرحّل الخزينة والعهد والصلاحيات</h2>
    <div class="note">${esc(MIGR2.step||'')} — ${dig(MIGR2.done)} من ${dig(MIGR2.total)}</div>
    <div style="height:10px;background:#dbe6ec;border-radius:6px;overflow:hidden;margin:14px 0"><div style="height:100%;width:${p}%;background:#0a6c8b"></div></div>
-   ${MIGR2.err?`<div class="warnbox">${esc(MIGR2.err)}</div>`:''}
+   ${MIGR2.err?`<div class="warnbox" style="width:100%">${esc(MIGR2.err)}</div>`:''}
    <div class="note">متقفلش البرنامج دلوقتي.</div></div></div>`;
 }
 
@@ -1069,7 +1114,7 @@ function migHTML(){
    <h2>بنرفع بيانات موبايلك على السحابة</h2>
    <div class="note">${dig(MIG.done)} من ${dig(MIG.total)}</div>
    <div style="height:10px;background:#dbe6ec;border-radius:6px;overflow:hidden;margin:14px 0"><div style="height:100%;width:${p}%;background:#0a6c8b"></div></div>
-   ${MIG.failed?`<div class="warnbox">${esc(MIG.err||'')}</div>
+   ${MIG.failed?`<div class="warnbox" style="width:100%">${esc(MIG.err||'')}</div>
    <div class="btns"><button class="btn pri" data-act="migRetry">إعادة المحاولة</button></div>
    <div class="note">متسيبش الصفحة قبل ما الرفع يخلص.</div>`:'<div class="note">متقفلش البرنامج دلوقتي. العملاء والعروض والأرصدة بتترفع مرة واحدة.</div>'}
   </div></div>`;
@@ -1378,6 +1423,32 @@ function mySections(){
 function canSee(sec){return sec==='settings'||mySections().indexOf(sec)>=0}
 // الخزينة الخام لمين؟ صاحب قسم الخزينة والمالك بس. أي حساب تاني بياخد ملصق «غير متاح» مش رقم ناقص.
 function cashOK(){return canSee('cash')}
+/* ===== حالة الخزينة والعهد: الجديد (cash/custody) والقديم (meta/cash_*) مع بعض =====
+   لو قراءة الجديد اترفضت أو طلعت فاضية، القديم بيتعرض بدل ما الشاشة تطلع صفر بسكوت. */
+let NEW_CASH=[],NEW_CUST=[],OLD_CASH=[],OLD_CUST=[];
+let CASH_DENIED=false,CUST_DENIED=false;
+function mergeById(a,b){const out=[],seen={};[a,b].forEach(arr=>(arr||[]).forEach(x=>{if(x&&x.id&&!seen[x.id]){seen[x.id]=1;out.push(x)}}));return out}
+function applyMerge(){S.cash=mergeById(NEW_CASH,OLD_CASH);S.custody=mergeById(NEW_CUST,OLD_CUST)}
+function cashIsNew(id){return (NEW_CASH||[]).some(x=>x&&x.id===id)}
+function cashNotice(){
+  const nOld=(OLD_CASH||[]).length,nNew=(NEW_CASH||[]).length;
+  if(CASH_DENIED)return {kind:'bad',text:'مش قادر أقرا الخزينة من السيرفر (صلاحية). اللي تحت ده الحركات القديمة المحفوظة في المكان القديم — البيانات موجودة ومحفوظة.'};
+  if(nOld&&nNew)return {kind:'warn',text:'فيه '+dig(nOld)+' حركة قديمة لسه في المكان القديم ومكانهاش اترحلت. الجديد والقديم معروضين مع بعض من غير تكرار.'};
+  if(nOld&&!nNew)return {kind:'warn',text:'الخزينة الجديدة فاضية. اللي تحت ده '+dig(nOld)+' حركة قديمة لسه ماترحلتش — الترحيل لسه مامشيش على الجهاز ده.'};
+  return null;
+}
+function custNotice(){
+  const nOld=(OLD_CUST||[]).length,nNew=(NEW_CUST||[]).length;
+  if(CUST_DENIED)return {kind:'bad',text:'مش قادر أقرا العهد من السيرفر (صلاحية). اللي تحت ده العهد القديمة المحفوظة في المكان القديم.'};
+  if(nOld&&nNew)return {kind:'warn',text:'فيه '+dig(nOld)+' عهدة قديمة لسه في المكان القديم. الجديد والقديم معروضين مع بعض من غير تكرار.'};
+  if(nOld&&!nNew)return {kind:'warn',text:'العهد الجديدة فاضية. اللي تحت ده '+dig(nOld)+' عهدة قديمة لسه ماترحلتش.'};
+  return null;
+}
+function noticeHTML(n){
+  if(!n)return '';
+  const col=n.kind==='bad'?'var(--bad)':'#8a5a00',bg=n.kind==='bad'?'#fdecec':'#fff6e0';
+  return `<div class="card" style="background:${bg};border:1px solid ${col}"><div class="note" style="color:${col};font-weight:600">${esc(n.text)}</div></div>`;
+}
 const NA_TEXT='غير متاح لحسابك دلوقتي';
 function moneyNA(v){return (v===null||v===undefined)?`<span class="muted">${NA_TEXT}</span>`:money(v)}
 function naCard(what){return `<div class="card"><div class="note" style="color:var(--bad)">${what} ${NA_TEXT}.</div></div>`}
@@ -1668,12 +1739,13 @@ function cashRowsHTML(){
     return `<div class="entry"><div><div>${esc(r.desc)||(r.type==='out'?'منصرف':'وارد')}</div>
      <div class="d">${fmtDate(r.date)} · ${r.type==='out'?'منصرف':'وارد'}${c?' · '+esc(c.name):''}${r.byName?' · '+esc(r.byName):''}${r.byName?sigImg(r.by):''}</div></div>
      <div style="text-align:end"><div class="amt ${r.type==='out'?'':'pay'}">${r.type==='out'?'−':'+'}${money(r.amount)}</div>
-     <button class="btn sm dng" style="margin-top:4px" data-act="caDel" data-id="${esc(r.id)}">حذف</button></div></div>`;
+     ${cashIsNew(r.id)?`<button class="btn sm dng" style="margin-top:4px" data-act="caDel" data-id="${esc(r.id)}">حذف</button>`:'<span class="chip">قديمة</span>'}</div></div>`;
   }).join('');
 }
 function cashView(){
   const b=cashBalance();
   return bar('الخزينة','','',dig(S.cash.length)+' حركة')+`<div class="stack">
+  ${noticeHTML(cashNotice())}
   <div class="card"><h2>رصيد الخزينة</h2>
    <div style="font-size:28px;font-weight:700;color:${b.net<0?'var(--bad)':'var(--good)'}">${money(b.net)}</div>
    <div class="tiles" style="margin-top:10px"><div class="tile"><span>وارد</span><b>${money(b.inn)}</b></div><div class="tile"><span>منصرف</span><b>${money(b.outn)}</b></div></div></div>
@@ -2151,6 +2223,17 @@ function usersCard(){
    <div class="note">الصلاحيات دي بتخفي الأقسام عن الموظف جوه البرنامج، ومش بتمنع حد فاهم إنه يفتح البيانات بطريقة تانية.</div>
    <div class="btns"><button class="btn pri" data-act="goNewUser">+ موظف جديد</button></div></div>`;
 }
+function migrStatusCard(){
+  if(!CLOUD||!isOwner())return '';
+  const s=MIGR_STATUS;
+  if(!s.checked)return `<div class="card"><h2>حالة الترحيل</h2><div class="note">لسه ماتفحصتش. هتتفحص أول ما البرنامج يفتح.</div></div>`;
+  return `<div class="card"><h2>حالة الترحيل</h2>
+   <div class="note">سجل الترحيل على السيرفر: <b>${s.marker?'موجود':'مش موجود'}</b></div>
+   <div class="note">مستندات قديمة: خزينة ${dig(s.oldCash)} · عهد ${dig(s.oldCust)}</div>
+   <div class="note">المكان الجديد: خزينة ${dig(s.newCash)} حركة · عهد ${dig(s.newCust)}</div>
+   ${s.note?`<div class="warnbox" style="width:100%">${esc(s.note)}</div>`:''}
+   <div class="note">الشاشة دي للعرض بس — مابتكتبش ومابتمسحش أي حاجة.</div></div>`;
+}
 function sigCard(){
   const s=SIGS[FB.uid];
   return `<div class="card"><h2>توقيعي</h2>
@@ -2197,8 +2280,9 @@ function settingsView(){
   if(CLOUD&&!isOwner())return accountView();
   return bar('الإعدادات')+`<div class="stack">
   ${usersCard()}
+  ${migrStatusCard()}
   ${sigCard()}
-  ${CLOUD?'':`<div class="warnbox">البيانات تُحفظ على هذا الجهاز فقط. خذ نسخة احتياطية من الأسفل بانتظام، وقبل مسح بيانات المتصفح أو تغيير الهاتف.</div>`}
+  ${CLOUD?'':`<div class="warnbox" style="width:100%">البيانات تُحفظ على هذا الجهاز فقط. خذ نسخة احتياطية من الأسفل بانتظام، وقبل مسح بيانات المتصفح أو تغيير الهاتف.</div>`}
   ${CLOUD?`<div class="card"><h2>الحساب</h2>
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
    <div class="spec"><span>البريد</span><b dir="ltr">${esc(FB.email||'')}</b></div>
@@ -2212,7 +2296,7 @@ function settingsView(){
    <div class="btns"><button class="btn sm" data-act="dumpRaw">نزّل الملف الخام</button></div>
    <div class="spec"><span>حالة رفع بيانات الموبايل</span><b>${esc(migFlag()==='done'?'تم الرفع':(migFlag()==='empty'?'مفيش بيانات':'لم يتم'))}</b></div>
    ${(localCounts().q||localCounts().c||localCounts().i||localCounts().m)?`<button class="btn soft" data-act="migNow">ارفع بيانات الموبايل على السحابة</button>`:''}
-   ${(!localCounts().q&&!localCounts().c)?`<div class="warnbox">مفيش عروض ولا عملاء محفوظين على المتصفح ده. تحت قائمة بكل المفاتيح الموجودة، ولو فيه مفتاح فيه بيانات هيظهر جنبه العدد.</div>
+   ${(!localCounts().q&&!localCounts().c)?`<div class="warnbox" style="width:100%">مفيش عروض ولا عملاء محفوظين على المتصفح ده. تحت قائمة بكل المفاتيح الموجودة، ولو فيه مفتاح فيه بيانات هيظهر جنبه العدد.</div>
    ${scanKeys().map(x=>`<div class="spec"><span style="direction:ltr;font-size:11px">${esc(x.k)} · ${dig(x.len)}</span><b style="font-size:11px">${esc(x.shape)}</b>${(x.q||x.c)?`<button class="btn sm" data-act="recKey" data-id="${esc(x.k)}">استرجاع</button>`:''}</div>`).join('')}`:''}
    <div class="note">${FB.offline?'التغييرات بتتسجل على الموبايل وبتترفع لما النت يرجع.':'البيانات مشتركة بين كل المستخدمين.'}</div>
    <button class="btn" data-act="doLogout">تسجيل الخروج</button></div>`:''}
@@ -3741,6 +3825,7 @@ const acts={
   cuDel(d,b){confirmTap(b,()=>{custodyDel(d.id);CU=null;toast('تم حذف العهد');go('custody')})},
   async backupFull(d,b){await backupFull(b)},
   async backup(){await saveFile(`نسخة-احتياطية-${today()}.json`,JSON.stringify(backupPayload()))},
+  migr2Ack(){try{localStorage.setItem(MIGR2_KEY,'done')}catch(e){}MIGR2={...MIGR2,on:false,review:false};softRender()},
   async migr2Backup(){await saveFile(`نسخة-احتياطية-${today()}.json`,JSON.stringify(backupPayload()));MIGR2={...MIGR2,on:false,needBackup:false,finished:false};setTimeout(()=>migrateCollections(),300);softRender()},
   restore(){$('#importfile').click()}
 };
