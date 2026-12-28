@@ -224,7 +224,7 @@ async function copyMembers(){
   us.docs.forEach(d=>put(d.id,'users',d.data()||{}));
   ps.docs.forEach(d=>put(d.id,'perms',d.data()||{}));
   ss.docs.forEach(d=>put(d.id,'staff',d.data()||{}));
-  let n=0;
+  let n=0;const skipped=[];
   for(const uid of Object.keys(M)){
     const m=M[uid];
     let role='employee';
@@ -235,19 +235,44 @@ async function copyMembers(){
     else if(m.sRole==='payroll')role='payroll';
     else if(m.sRole==='employee')role='employee';
     else if(m.uRole==='viewer')role='viewer';
-    const active=(m.uActive!==false)&&(m.sActive!==false)&&(m.pActive!==false);
+    const isMe=(uid===me.uid);
+    const computedActive=(m.uActive!==false)&&(m.sActive!==false)&&(m.pActive!==false);
+    const active=isMe?true:computedActive;
+    if(isMe&&!computedActive)log('تنبيه: حسابك انت مسجّل موقوف في البيانات القديمة — عضوية الشركة بتتكتب نشطة عشان الترحيل يكمل.','wn');
     const nm=String(m.name||'').trim();
     const doc={name:(nm.length>=2?nm:'موظف'),email:String(m.email||''),role,active,
       sections:Array.isArray(m.sections)?m.sections:ALLSECTIONS.slice(),
       supervisor:!!m.supervisor,createdAt:api.serverTimestamp()};
     if(m.deviceId)doc.deviceId=m.deviceId;
     if(m.username)doc.username=m.username;
-    await api.setDoc(api.doc(DB,'companies',CID,'members',uid),doc,{merge:true});
-    await api.setDoc(api.doc(DB,'memberships',uid),{list:[{cid:CID,name:companyName,role}]});
+    // حساب موقوف: مالوش عضوية نشطة — بيتخطى، وبيتسجل في القايمة اللي في الآخر
+    if(!active){
+      skipped.push({name:doc.name,uid:uid,why:'حسابه موقوف'});
+      log('تخطّي: '+doc.name+' — حسابه موقوف، مش هيتضاف للشركة','wn');
+      continue;
+    }
+    try{
+      await api.setDoc(api.doc(DB,'companies',CID,'members',uid),doc,{merge:true});
+    }catch(e){
+      skipped.push({name:doc.name,uid:uid,why:'رفضت القواعد ('+role+'): '+String((e&&e.message)||e)});
+      log('تخطّي: '+doc.name+' ('+uid+') — companies/'+CID+'/members · الدور '+role+' · '+String((e&&e.message)||e),'wn');
+      continue;
+    }
+    try{
+      await api.setDoc(api.doc(DB,'memberships',uid),{list:[{cid:CID,name:companyName,role}]});
+    }catch(e){
+      skipped.push({name:doc.name,uid:uid,why:'فهرس العضويات: '+String((e&&e.message)||e)});
+      log('تخطّي الفهرس: '+doc.name+' — memberships/'+uid+' · '+String((e&&e.message)||e),'wn');
+      continue;
+    }
     n++;
   }
-  st.copied['__members']={done:true,n};save();
+  st.copied['__members']={done:true,n,skipped};save();
   log('الأعضاء: '+n,'ok');
+  if(skipped.length){
+    log('اتخطّى '+skipped.length+' حساب — البيانات القديمة زي ما هي ومفيش حاجة اتمسحت:\n'
+        +skipped.map((x,i)=>(i+1)+'. '+x.name+' ('+x.uid+'): '+x.why).join('\n'),'wn');
+  }
 }
 
 /* التحقق: عدد المستندات في المصدر مقابل الهدف */
