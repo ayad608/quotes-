@@ -1,101 +1,399 @@
-// ============================================================
-// القواعد الكاملة لبرنامج الوطنية + برنامج المرتبات والعهد،
-// بعد تعدد الشركات: كل سجل تحت companies/{cid}.
-// الملف ده هو نفس البلوك اللي بيتنشر في Firebase Console.
-// ============================================================
-
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
     // ================= أدوات مشتركة =================
-    // نفس ١١٣ حرف بحرف، مع تغيير المصدر من مستند واحد للمشروع لعضوية الشركة.
     function signedIn() { return request.auth != null; }
-    function me() { return request.auth.uid; }
-    function userDoc() { return /databases/$(database)/documents/users/$(me()); }
+    function userDoc() { return /databases/$(database)/documents/users/$(request.auth.uid); }
     function myRole() { return exists(userDoc()) ? get(userDoc()).data.get('role', '') : ''; }
-    // صاحب البرنامج (أحمد) — نفس علامة ١١٣
-    function platformOwner() {
+    function isOwner() {
       return signedIn() && exists(userDoc()) &&
         myRole().trim().lower() in ['owner','admin','administrator','مالك','مدير','أدمن'];
     }
+    function myName() {
+      return exists(userDoc()) ? get(userDoc()).data.get('name','')
+           : (exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+              ? get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.get('name','') : '');
+    }
 
-    // ================= عضوية الشركة =================
-    function mDoc(cid) { return /databases/$(database)/documents/companies/$(cid)/members/$(me()); }
-    function hasMember(cid) { return signedIn() && exists(mDoc(cid)); }
-    function mData(cid) { return get(mDoc(cid)).data; }
-    function memberActive(cid) { return hasMember(cid) && mData(cid).get('active', false) == true; }
-    function mrole(cid) { return mData(cid).get('role', ''); }
-    function memberName(cid) { return mData(cid).get('name', ''); }
-    function mSections(cid) { return mData(cid).get('sections', []) is list ? mData(cid).get('sections', []) : []; }
+    // ---- برنامج المرتبات والعهد (الحضور) ----
+    function staffDoc() { return /databases/$(database)/documents/staff/$(request.auth.uid); }
+    function staffExists() { return signedIn() && exists(staffDoc()); }
+    function staffData() { return get(staffDoc()).data; }
+    function activeStaff() { return staffExists() && staffData().get('active',false) == true; }
+    function isAdmin() { return activeStaff() && staffData().get('role','') == 'admin'; }
+    function isPayroll() { return activeStaff() && (staffData().get('role','') == 'payroll' || staffData().get('role','') == 'admin'); }
+    // دور المرتبات لوحده: المسؤول بيقرا المرتبات، بس مايكتبهاش (إلا المالك)
+    function isPayrollOnly() { return activeStaff() && staffData().get('role','') == 'payroll'; }
+    function isSupervisor() { return activeStaff() && (staffData().get('role','') == 'admin' || staffData().get('supervisor', false) == true); }
 
-    function isOwner(cid) { return platformOwner() || (memberActive(cid) && mrole(cid) == 'owner'); }
-    function isAdmin(cid) { return memberActive(cid) && mrole(cid) == 'admin'; }
-    function isPayroll(cid) { return memberActive(cid) && (mrole(cid) == 'payroll' || mrole(cid) == 'admin'); }
-    function isPayrollOnly(cid) { return memberActive(cid) && mrole(cid) == 'payroll'; }
-    function isSupervisor(cid) { return memberActive(cid) && (mrole(cid) == 'admin' || mData(cid).get('supervisor', false) == true); }
-    function canSection(cid, sec) { return isOwner(cid) || (memberActive(cid) && mSections(cid).hasAny([sec])); }
-    function canTreasury(cid) { return canSection(cid, 'cash') || canSection(cid, 'expenses'); }
-    function quotesMember(cid) { return signedIn() && (memberActive(cid) || isOwner(cid)); }
-    function myName(cid) { return memberActive(cid) ? memberName(cid) : ''; }
+    // ---- عضوية برنامج الوطنية ----
+    // مستند الصلاحيات بقى في مجموعة perms بدل meta/perm_<uid>
+    function permDoc() { return /databases/$(database)/documents/perms/$(request.auth.uid); }
+    function permActive() { return exists(permDoc()) && get(permDoc()).data.get('active', true) != false; }
+    function quotesMember() { return signedIn() && (exists(userDoc()) || permActive()); }
+    function mySections() { return exists(permDoc()) ? get(permDoc()).data.get('sections', []) : []; }
+    function canSection(sec) { return isOwner() || (permActive() && mySections().hasAny([sec])); }
+    function canTreasury() { return canSection('cash') || canSection('expenses'); }
+
+    // ---- سطر الخزينة اللي برنامج الحضور بيكتبه لعهدة ----
+    function custodyRef(docId) { return /databases/$(database)/documents/custody/$(docId); }
+    function isCustodyMirror(docId, data) {
+      return data.get('type','') == 'out'
+        && data.get('cat','') == 'عهد'
+        && exists(custodyRef(docId))
+        && get(custodyRef(docId)).data.get('cashId','') == docId
+        && get(custodyRef(docId)).data.get('amount',-1) == data.get('amount',-2)
+        && get(custodyRef(docId)).data.get('by','') == request.auth.uid;
+    }
 
     // توقيت السيرفر: كل حركة لازم تحمل وقت السيرفر نفسه، مش وقت الموبايل
     function stamped() { return request.resource.data.get('srvAt', null) == request.time; }
 
+    // ================= المستخدمون =================
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+      allow list: if isOwner();
+      allow write: if false;
+    }
+
+    // ================= الصلاحيات (perms) =================
+    // المالك بيكتب صلاحيات أي حد، ومحدش يعدّل صلاحياته بنفسه. كل مستخدم بيقرا صلاحياته هو بس.
+    match /perms/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+      allow list: if isOwner();
+      allow create, update: if isOwner() && stamped();
+      allow delete: if isOwner();
+    }
+
+    // ================= عروض الأسعار والمخازن =================
+    match /customers/{id} {
+      allow read: if quotesMember();
+      allow create: if quotesMember() && request.resource.data.get('by','') == request.auth.uid;
+      allow update: if quotesMember() && request.resource.data.get('by','') == resource.data.get('by','');
+      allow delete: if quotesMember();
+    }
+    match /quotes/{id} {
+      allow read: if quotesMember();
+      allow create: if quotesMember() && request.resource.data.get('by','') == request.auth.uid;
+      allow update: if quotesMember() && request.resource.data.get('by','') == resource.data.get('by','');
+      allow delete: if quotesMember();
+    }
+    match /ledger/{id} {
+      allow read: if quotesMember();
+      allow create: if quotesMember() && request.resource.data.get('by','') == request.auth.uid;
+      allow update: if quotesMember() && request.resource.data.get('by','') == resource.data.get('by','');
+      allow delete: if quotesMember();
+    }
+    match /warehouses/{id} {
+      allow read: if quotesMember();
+      allow create: if quotesMember() && request.resource.data.get('by','') == request.auth.uid;
+      allow update: if quotesMember() && request.resource.data.get('by','') == resource.data.get('by','');
+      allow delete: if quotesMember();
+    }
+    match /items/{id} {
+      allow read: if quotesMember();
+      allow create: if quotesMember() && request.resource.data.get('by','') == request.auth.uid;
+      allow update: if quotesMember() && request.resource.data.get('by','') == resource.data.get('by','');
+      allow delete: if quotesMember();
+    }
+    match /photos/{id} {
+      allow read: if quotesMember();
+      allow create, update: if quotesMember()
+        && request.resource.data.get('by','') == request.auth.uid
+        && request.resource.data.get('data','') is string
+        && request.resource.data.get('data','').size() <= 700000;
+      allow delete: if quotesMember();
+    }
+
+    // ================= حركات المخزن: تُكتب مرة واحدة، ومحدش يعدّلها أو يمسحها غير المالك =================
+    match /moves/{id} {
+      allow read: if quotesMember();
+      allow create: if quotesMember()
+        && request.resource.data.get('by','') == request.auth.uid
+        && stamped()
+        && request.resource.data.get('qty', 0) is number
+        && request.resource.data.get('qty', 0) > 0
+        && request.resource.data.get('type','') in ['in','out','adjust'];
+      allow update, delete: if isOwner();
+    }
+
+    // ================= الخزينة =================
+    // صاحب قسم الخزينة بيسجل حركة، والمالك بيعدّل أو يمسح. مفيش تعديل من غيره.
+    match /cash/{id} {
+      allow read: if canTreasury();
+      allow create: if ((canSection('cash') || isOwner())
+                        && request.resource.data.get('by','') == request.auth.uid
+                        && stamped()
+                        && request.resource.data.get('amount', 0) is number
+                        && request.resource.data.get('amount', 0) > 0
+                        && request.resource.data.get('type','') in ['in','out'])
+                       || (isPayroll() && isCustodyMirror(id, request.resource.data) && stamped());
+      allow update, delete: if isOwner();
+    }
+
+    // ================= العهد =================
+    // مسؤول المرتبات/المسؤول بيسجل عهدة، وبعد كده بيغيّر حالة التسوية والاستلام بس —
+    // المبلغ والاسم والتاريخ مش بيتغيروش غير بإذن المالك.
+    match /custody/{id} {
+      allow read: if isOwner() || isAdmin() || isPayroll() || (activeStaff() && resource.data.get('uid','') == request.auth.uid);
+      allow create: if (isOwner() || isAdmin() || isPayroll() || canSection('custody'))
+        && request.resource.data.get('by','') == request.auth.uid
+        && stamped()
+        && request.resource.data.get('amount', 0) is number;
+      allow update: if isOwner()
+        || ((isAdmin() || isPayroll())
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['returned','settle','settleAt','settledAt','settledMonth','settledAmount','settleBy','settleByName','settleNote','note','cats','srvAt','upBy','upAt'])
+            && request.resource.data.get('amount', 0) == resource.data.get('amount', 0)
+            && request.resource.data.get('uid','') == resource.data.get('uid','')
+            && request.resource.data.get('by','') == resource.data.get('by','')
+            && stamped());
+      allow delete: if isOwner();
+    }
+
+    // ================= تقرير المصروفات الشهري =================
+    match /expenseReports/{ym} {
+      allow read: if canTreasury();
+      allow create, update: if canSection('cash') && stamped();
+      allow delete: if isOwner();
+    }
+
+    // ================= التحويلات البنكية =================
+    match /transfers/{id} {
+      allow get: if canSection('cash') || (canSection('banks') && resource.data.get('kind','') == 'bank');
+      allow list: if canSection('cash') || (canSection('banks') && resource.data.get('kind','') == 'bank');
+      allow create: if canSection('cash') && request.resource.data.get('by','') == request.auth.uid;
+      allow update, delete: if isOwner();
+    }
+
+    // ================= الإعدادات وباقي مستندات meta =================
+    // مفيش كتابة على مستندات الخزينة أو العهد أو الصلاحيات القديمة بعد الترحيل.
+    match /meta/{id} {
+      allow read: if quotesMember() || isAdmin();
+      // المالك بيكتب أي مستند (ما عدا مستندات الخزينة والعهد والصلاحيات القديمة).
+      // باقي الأعضاء بيكتبوا سجلات العمل بس (موردين/مشتريات/بنوك/شيكات/عقود/زيارات/توقيعات) وباسمهم.
+      // المالك بس يقدر يمسح المستندات القديمة بعد الترحيل (مسح بس، مش كتابة)
+      allow delete: if isOwner() && id.matches('(cash_|cust_|custody_|perm_).*');
+      allow write: if !id.matches('(cash_|cust_|custody_|perm_).*')
+                   && (isOwner()
+                       || (quotesMember()
+                           && id.matches('(sup|pur|bank|chq|con|vis|sig)_.*')
+                           && request.resource.data.get('by','') == request.auth.uid));
+    }
+
+    // ================= برنامج المرتبات والعهد =================
+    function ownerUid() {
+      return exists(/databases/$(database)/documents/setup/owner)
+        ? get(/databases/$(database)/documents/setup/owner).data.get('usedBy','') : '';
+    }
+    match /staff/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isOwner() || isAdmin() || isPayroll() || canSection('custody'));
+      allow create: if (signedIn() && request.auth.uid == uid
+                        && !exists(/databases/$(database)/documents/setup/owner)
+                        && request.resource.data.get('ownerCode','') == 'NRC-2026-OWNER-7Q4X'
+                        && request.resource.data.get('role','') == 'admin'
+                        && request.resource.data.get('active',false) == true)
+                    || isAdmin();
+      allow update: if isOwner()
+                 || (isAdmin()
+                        && (uid != ownerUid()
+                            || (request.resource.data.get('role','') == resource.data.get('role','')
+                                && request.resource.data.get('active',false) == resource.data.get('active',false))))
+                 || (signedIn() && request.auth.uid == uid
+                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId']));
+      allow delete: if false;
+    }
+    match /staff_requests/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isOwner() || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+                    && exists(/databases/$(database)/documents/setup/owner);
+      allow update: if false;
+      allow delete: if isOwner() || isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+    match /setup/{doc} {
+      allow read: if isAdmin() || isPayrollOnly() || isOwner();
+      allow create: if signedIn() && doc == 'owner'
+                    && !exists(/databases/$(database)/documents/setup/owner)
+                    && isAdmin();
+      allow update: if isAdmin()
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['code','usedBy','usedAt']);
+      allow delete: if false;
+    }
+    match /attendance/{id} {
+      allow read: if isOwner() || isAdmin() || isSupervisor() || (activeStaff() && resource.data.get('uid','') == request.auth.uid);
+      // الموظف بيسجل حضوره بنفسه: وقت الدخول من السيرفر، والصفر انصراف، والاسم من ملفه
+      allow create: if isOwner() || isAdmin()
+        || (activeStaff()
+            && request.resource.data.get('uid','') == request.auth.uid
+            && request.resource.data.get('name','') == staffData().get('name','')
+            && request.resource.data.get('inAt',null) == request.time
+            && request.resource.data.get('outAt',null) == null
+            && id == request.auth.uid + '_' + request.resource.data.get('day',''));
+      // وبعد كده يعدّل الانصراف بس — اليوم ووقت الدخول مايتغيّروش
+      allow update: if isOwner() || isAdmin()
+        || (activeStaff()
+            && resource.data.get('uid','') == request.auth.uid
+            && request.resource.data.get('uid','') == resource.data.get('uid','')
+            && request.resource.data.get('day','') == resource.data.get('day','')
+            && request.resource.data.get('inAt',null) == resource.data.get('inAt',null)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['outAt','outDeviceId','siteId','siteName']));
+      allow delete: if isOwner() || isAdmin();
+    }
+    match /advances/{id} {
+      allow read: if isPayroll() || isOwner() || (activeStaff() && resource.data.get('uid','') == request.auth.uid);
+      allow write: if isPayrollOnly() || isOwner();
+    }
+    match /custody_expenses/{id} {
+      allow read: if isOwner() || isAdmin() || isPayroll() || (activeStaff() && resource.data.get('uid','') == request.auth.uid);
+      allow create: if activeStaff()
+        && request.resource.data.get('by','') == request.auth.uid
+        && request.resource.data.get('uid','') == request.auth.uid
+        && request.resource.data.get('amount',0) is number
+        && request.resource.data.get('amount',0) > 0
+        && request.resource.data.get('custodyId','') is string
+        && request.resource.data.get('at',null) == request.time;
+      allow update, delete: if isOwner() || isAdmin();
+    }
+    match /chat/{id} {
+      // القراءة لكل الموظفين (شات الشركة). الكتابة باسم صاحبها بس وبوقت السيرفر.
+      allow read: if activeStaff() || isOwner();
+      allow create: if (isOwner()
+                        && request.resource.data.get('uid','') == request.auth.uid
+                        && request.resource.data.get('at',null) == request.time)
+        || (activeStaff()
+        && request.resource.data.get('uid','') == request.auth.uid
+        && request.resource.data.get('name','') == staffData().get('name','')
+        && request.resource.data.get('at',null) == request.time);
+      allow update, delete: if isOwner() || isAdmin();
+    }
+    match /reports/{id} {
+      allow read: if isOwner() || isAdmin() || isSupervisor() || (activeStaff() && resource.data.get('uid','') == request.auth.uid);
+      allow create: if activeStaff()
+        && request.resource.data.get('uid','') == request.auth.uid
+        && request.resource.data.get('at',null) == request.time
+        && id == request.auth.uid + '_' + request.resource.data.get('day','');
+      allow update: if isOwner() || isAdmin();
+      allow delete: if isOwner() || isAdmin();
+    }
+    match /payroll/{uid} {
+      allow read: if isPayroll() || isOwner() || (activeStaff() && request.auth.uid == uid);
+      allow write: if isPayrollOnly() || isOwner();
+      match /months/{m} {
+        allow read: if isPayroll() || isOwner() || (activeStaff() && request.auth.uid == uid);
+        allow write: if isPayrollOnly() || isOwner();
+      }
+    }
+    match /sites/{id} {
+      allow read: if activeStaff() || isOwner();
+      allow create, update: if isSupervisor() || isOwner();
+      allow delete: if isOwner() || isAdmin();
+    }
+    match /tasks/{id} {
+      allow read: if isOwner() || isAdmin() || isSupervisor()
+        || (activeStaff() && resource.data.get('uid','') == request.auth.uid);
+      allow create, delete: if isSupervisor() || isOwner();
+      allow update: if isSupervisor() || isOwner()
+        || (activeStaff() && resource.data.get('uid','') == request.auth.uid
+            && request.resource.data.get('uid','') == resource.data.get('uid','')
+            && request.resource.data.get('status','') is string);
+    }
+
+    // ================= المتجر (سطر ١١٤: البلوك ١١٣ كان ناسيه) =================
+    match /store/{id} {
+      allow read: if true;
+      allow write: if quotesMember();
+    }
+
+    // ================= أدوات مشتركة =================
+    // نفس ١١٣ حرف بحرف، مع تغيير المصدر من مستند واحد للمشروع لعضوية الشركة.
+    function c_signedIn() { return request.auth != null; }
+    function c_me() { return request.auth.uid; }
+    function c_userDoc() { return /databases/$(database)/documents/users/$(c_me()); }
+    function c_myRole() { return exists(c_userDoc()) ? get(c_userDoc()).data.get('role', '') : ''; }
+    // صاحب البرنامج (أحمد) — نفس علامة ١١٣
+    function c_platformOwner() {
+      return c_signedIn() && exists(c_userDoc()) &&
+        c_myRole().trim().lower() in ['owner','admin','administrator','مالك','مدير','أدمن'];
+    }
+
+    // ================= عضوية الشركة =================
+    function c_mDoc(cid) { return /databases/$(database)/documents/companies/$(cid)/members/$(c_me()); }
+    function c_hasMember(cid) { return c_signedIn() && exists(c_mDoc(cid)); }
+    function c_mData(cid) { return get(c_mDoc(cid)).data; }
+    function c_memberActive(cid) { return c_hasMember(cid) && c_mData(cid).get('active', false) == true; }
+    function c_mrole(cid) { return c_mData(cid).get('role', ''); }
+    function c_memberName(cid) { return c_mData(cid).get('name', ''); }
+    function c_mSections(cid) { return c_mData(cid).get('sections', []) is list ? c_mData(cid).get('sections', []) : []; }
+
+    function c_isOwner(cid) { return c_platformOwner() || (c_memberActive(cid) && c_mrole(cid) == 'owner'); }
+    function c_isAdmin(cid) { return c_memberActive(cid) && c_mrole(cid) == 'admin'; }
+    function c_isPayroll(cid) { return c_memberActive(cid) && (c_mrole(cid) == 'payroll' || c_mrole(cid) == 'admin'); }
+    function c_isPayrollOnly(cid) { return c_memberActive(cid) && c_mrole(cid) == 'payroll'; }
+    function c_isSupervisor(cid) { return c_memberActive(cid) && (c_mrole(cid) == 'admin' || c_mData(cid).get('supervisor', false) == true); }
+    function c_canSection(cid, sec) { return c_isOwner(cid) || (c_memberActive(cid) && c_mSections(cid).hasAny([sec])); }
+    function c_canTreasury(cid) { return c_canSection(cid, 'cash') || c_canSection(cid, 'expenses'); }
+    function c_quotesMember(cid) { return c_signedIn() && (c_memberActive(cid) || c_isOwner(cid)); }
+    function c_myName(cid) { return c_memberActive(cid) ? c_memberName(cid) : ''; }
+
+    // توقيت السيرفر: كل حركة لازم تحمل وقت السيرفر نفسه، مش وقت الموبايل
+    function c_stamped() { return request.resource.data.get('srvAt', null) == request.time; }
+
     // سطر الخزينة اللي برنامج الحضور بيكتبه لعهدة — جوه نفس الشركة
-    function custodyRef(cid, docId) { return /databases/$(database)/documents/companies/$(cid)/custody/$(docId); }
-    function isCustodyMirror(cid, docId, data) {
+    function c_custodyRef(cid, docId) { return /databases/$(database)/documents/companies/$(cid)/custody/$(docId); }
+    function c_isCustodyMirror(cid, docId, data) {
       return data.get('type','') == 'out'
         && data.get('cat','') == 'عهد'
-        && exists(custodyRef(cid, docId))
-        && get(custodyRef(cid, docId)).data.get('cashId','') == docId
-        && get(custodyRef(cid, docId)).data.get('amount',-1) == data.get('amount',-2)
-        && get(custodyRef(cid, docId)).data.get('by','') == request.auth.uid;
+        && exists(c_custodyRef(cid, docId))
+        && get(c_custodyRef(cid, docId)).data.get('cashId','') == docId
+        && get(c_custodyRef(cid, docId)).data.get('amount',-1) == data.get('amount',-2)
+        && get(c_custodyRef(cid, docId)).data.get('by','') == request.auth.uid;
     }
 
     // ================= المستخدمون (عام، من الكونسول) =================
     match /users/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || platformOwner());
-      allow list: if platformOwner();
-      allow write: if isOwner(cid) || false;
+      allow get: if c_signedIn() && (request.auth.uid == uid || c_platformOwner());
+      allow list: if c_platformOwner();
+      allow write: if c_isOwner(cid) || false;
     }
 
     // ================= فهرس شركات كل مستخدم (للمبدّل) =================
     // بيتكتب من المالك بس، وفي نفس اللحظة اللي بيتعمل فيها مستند العضوية.
     match /memberships/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || platformOwner());
-      allow list: if platformOwner();
-      allow write: if platformOwner();
+      allow get: if c_signedIn() && (request.auth.uid == uid || c_platformOwner());
+      allow list: if c_platformOwner();
+      allow write: if c_platformOwner();
     }
 
     // ================= الشركات =================
     match /companies/{cid} {
-      allow get: if signedIn() && (memberActive(cid) || isOwner(cid));
-      allow list: if platformOwner();
-      allow create: if platformOwner()
+      allow get: if c_signedIn() && (c_memberActive(cid) || c_isOwner(cid));
+      allow list: if c_platformOwner();
+      allow create: if c_platformOwner()
         && request.resource.data.get('name','') is string
         && request.resource.data.get('name','').size() >= 2
         && request.resource.data.get('name','').size() <= 60
         && request.resource.data.get('active', false) == true;
       // تعديل بيانات الشركة: مالكها بس (المالك العام أو مالك الشركة)
-      allow update: if isOwner(cid)
+      allow update: if c_isOwner(cid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
              ['name','phone','address','dept','currency','tz','logo','stamp','terms','expCats','inviteCode','selfSignup','active']);
       allow delete: if false;   // أرشفة بس
 
       // ---------- الأعضاء ----------
       match /members/{uid} {
-        allow get: if signedIn() && (request.auth.uid == uid || isOwner(cid) || isAdmin(cid));
-        allow list: if isOwner(cid) || isAdmin(cid) || isPayroll(cid);
+        allow get: if c_signedIn() && (request.auth.uid == uid || c_isOwner(cid) || c_isAdmin(cid));
+        allow list: if c_isOwner(cid) || c_isAdmin(cid) || c_isPayroll(cid);
         // إضافة شخص للشركة: المالك بس (زي ما طلب: الربط من حسابه)
-        allow create: if platformOwner()
+        allow create: if c_platformOwner()
           && request.resource.data.get('name','') is string
           && request.resource.data.get('name','').size() >= 2
           && request.resource.data.get('role','') in ['owner','admin','payroll','employee','viewer']
           && request.resource.data.get('active', false) == true;
         // تعديل الدور/الإيقاف: المالك أو مسؤول الشركة، وممنوع يلمس صف المالك
-        allow update: if isOwner(cid)
-          || (isAdmin(cid)
+        allow update: if c_isOwner(cid)
+          || (c_isAdmin(cid)
               && resource.data.get('role','') != 'owner'
               && request.resource.data.get('role','') != 'owner'
               && uid != request.auth.uid)
@@ -108,115 +406,116 @@ service cloud.firestore {
 
       // ---------- عروض الأسعار والمخازن ----------
       match /customers/{id} {
-        allow read: if quotesMember(cid);
-        allow create: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
-        allow update: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
-        allow delete: if quotesMember(cid);
+        allow read: if c_quotesMember(cid);
+        allow create: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
+        allow update: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
+        allow delete: if c_quotesMember(cid);
       }
       match /quotes/{id} {
-        allow read: if quotesMember(cid);
-        allow create: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
-        allow update: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
-        allow delete: if quotesMember(cid);
+        allow read: if c_quotesMember(cid);
+        allow create: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
+        allow update: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
+        allow delete: if c_quotesMember(cid);
       }
       match /ledger/{id} {
-        allow read: if quotesMember(cid);
-        allow create: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
-        allow update: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
-        allow delete: if quotesMember(cid);
+        allow read: if c_quotesMember(cid);
+        allow create: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
+        allow update: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
+        allow delete: if c_quotesMember(cid);
       }
       match /warehouses/{id} {
-        allow read: if quotesMember(cid);
-        allow create: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
-        allow update: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
-        allow delete: if quotesMember(cid);
+        allow read: if c_quotesMember(cid);
+        allow create: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
+        allow update: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
+        allow delete: if c_quotesMember(cid);
       }
       match /items/{id} {
-        allow read: if quotesMember(cid);
-        allow create: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
-        allow update: if isOwner(cid) || quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
-        allow delete: if quotesMember(cid);
+        allow read: if c_quotesMember(cid);
+        allow create: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == request.auth.uid;
+        allow update: if c_isOwner(cid) || c_quotesMember(cid) && request.resource.data.get('by','') == resource.data.get('by','');
+        allow delete: if c_quotesMember(cid);
       }
       match /photos/{id} {
-        allow read: if quotesMember(cid);
-        allow create, update: if isOwner(cid) || quotesMember(cid)
+        allow read: if c_quotesMember(cid);
+        allow create, update: if c_isOwner(cid) || c_quotesMember(cid)
           && request.resource.data.get('by','') == request.auth.uid
           && request.resource.data.get('data','') is string
           && request.resource.data.get('data','').size() <= 700000;
-        allow delete: if quotesMember(cid);
+        allow delete: if c_quotesMember(cid);
       }
 
       // حركات المخزن: تُكتب مرة واحدة، ومحدش يعدّلها أو يمسحها غير المالك
       match /moves/{id} {
-        allow read: if quotesMember(cid);
-        allow create: if isOwner(cid) || quotesMember(cid)
+        allow read: if c_quotesMember(cid);
+        allow create: if c_isOwner(cid) || c_quotesMember(cid)
           && request.resource.data.get('by','') == request.auth.uid
-          && stamped()
+          && c_stamped()
           && request.resource.data.get('qty', 0) is number
           && request.resource.data.get('qty', 0) > 0
           && request.resource.data.get('type','') in ['in','out','adjust'];
-        allow update, delete: if isOwner(cid) || isOwner(cid);
+        allow update, delete: if c_isOwner(cid) || c_isOwner(cid);
       }
 
       // ---------- الخزينة ----------
       match /cash/{id} {
-        allow read: if canTreasury(cid);
-        allow create: if isOwner(cid) || ((canSection(cid,'cash') || isOwner(cid))
+        allow read: if c_canTreasury(cid);
+        allow create: if c_isOwner(cid) || ((c_canSection(cid,'cash') || c_isOwner(cid))
                           && request.resource.data.get('by','') == request.auth.uid
-                          && stamped()
+                          && c_stamped()
                           && request.resource.data.get('amount', 0) is number
                           && request.resource.data.get('amount', 0) > 0
                           && request.resource.data.get('type','') in ['in','out'])
-                         || (isPayroll(cid) && isCustodyMirror(cid, id, request.resource.data) && stamped());
-        allow update, delete: if isOwner(cid) || isOwner(cid);
+                         || (c_isPayroll(cid) && c_isCustodyMirror(cid, id, request.resource.data) && c_stamped());
+        allow update, delete: if c_isOwner(cid) || c_isOwner(cid);
       }
 
       // ---------- العهد ----------
       match /custody/{id} {
-        allow read: if isOwner(cid) || isAdmin(cid) || isPayroll(cid) || (memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
-        allow create: if (isOwner(cid) || isAdmin(cid) || isPayroll(cid) || canSection(cid,'custody'))
-          && request.resource.data.get('by','') == request.auth.uid
-          && stamped()
-          && request.resource.data.get('amount', 0) is number;
-        allow update: if isOwner(cid) || isOwner(cid)
-          || ((isAdmin(cid) || isPayroll(cid))
+        allow read: if c_isOwner(cid) || c_isAdmin(cid) || c_isPayroll(cid) || (c_memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
+        allow create: if c_platformOwner()
+          || ((c_isOwner(cid) || c_isAdmin(cid) || c_isPayroll(cid) || c_canSection(cid,'custody'))
+              && request.resource.data.get('by','') == request.auth.uid
+              && c_stamped()
+              && request.resource.data.get('amount', 0) is number);
+        allow update: if c_isOwner(cid) || c_isOwner(cid)
+          || ((c_isAdmin(cid) || c_isPayroll(cid))
               && request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['returned','settle','settleAt','settledAt','settledMonth','settledAmount','settleBy','settleByName','settleNote','note','cats','srvAt','upBy','upAt'])
               && request.resource.data.get('amount', 0) == resource.data.get('amount', 0)
               && request.resource.data.get('uid','') == resource.data.get('uid','')
               && request.resource.data.get('by','') == resource.data.get('by','')
-              && stamped());
-        allow delete: if isOwner(cid);
+              && c_stamped());
+        allow delete: if c_isOwner(cid);
       }
 
       // ---------- تقرير المصروفات الشهري ----------
       match /expenseReports/{ym} {
-        allow read: if canTreasury(cid);
-        allow create, update: if isOwner(cid) || canSection(cid,'cash') && stamped();
-        allow delete: if isOwner(cid);
+        allow read: if c_canTreasury(cid);
+        allow create, update: if c_isOwner(cid) || c_canSection(cid,'cash') && c_stamped();
+        allow delete: if c_isOwner(cid);
       }
 
       // ---------- التحويلات البنكية ----------
       match /transfers/{id} {
-        allow get: if canSection(cid,'cash') || (canSection(cid,'banks') && resource.data.get('kind','') == 'bank');
-        allow list: if canSection(cid,'cash') || (canSection(cid,'banks') && resource.data.get('kind','') == 'bank');
-        allow create: if isOwner(cid) || canSection(cid,'cash') && request.resource.data.get('by','') == request.auth.uid;
-        allow update, delete: if isOwner(cid) || isOwner(cid);
+        allow get: if c_canSection(cid,'cash') || (c_canSection(cid,'banks') && resource.data.get('kind','') == 'bank');
+        allow list: if c_canSection(cid,'cash') || (c_canSection(cid,'banks') && resource.data.get('kind','') == 'bank');
+        allow create: if c_isOwner(cid) || c_canSection(cid,'cash') && request.resource.data.get('by','') == request.auth.uid;
+        allow update, delete: if c_isOwner(cid) || c_isOwner(cid);
       }
 
       // ---------- إعدادات الشركة وباقي مستنداتها ----------
       // settings/app: مفيش بادئة، فزي ١١٣ الكتابة للمالك بس
       match /settings/{id} {
-        allow read: if quotesMember(cid);
-        allow write: if isOwner(cid);
+        allow read: if c_quotesMember(cid);
+        allow write: if c_isOwner(cid);
       }
       // records/: كان meta. نفس بادئات ١١٣ بالحرف
       match /records/{id} {
-        allow read: if quotesMember(cid) || isAdmin(cid);
-        allow delete: if isOwner(cid) && id.matches('(cash_|cust_|custody_|perm_).*');
+        allow read: if c_quotesMember(cid) || c_isAdmin(cid);
+        allow delete: if c_isOwner(cid) && id.matches('(cash_|cust_|custody_|perm_).*');
         allow write: if !id.matches('(cash_|cust_|custody_|perm_).*')
-                     && (isOwner(cid)
-                         || (quotesMember(cid)
+                     && (c_isOwner(cid)
+                         || (c_quotesMember(cid)
                              && id.matches('(sup|pur|bank|chq|con|vis|sig)_.*')
                              && request.resource.data.get('by','') == request.auth.uid));
       }
@@ -225,97 +524,97 @@ service cloud.firestore {
       // ١١٣ مفيهاش قاعدة للمتجر خالص — دي إضافة مقصودة، لازم تتقرر قبل النشر.
       match /store/{id} {
         allow read: if true;
-        allow write: if isOwner(cid) || quotesMember(cid);
+        allow write: if c_isOwner(cid) || c_quotesMember(cid);
       }
 
       // ---------- برنامج المرتبات والعهد ----------
       match /staff_requests/{uid} {
-        allow read: if signedIn() && (request.auth.uid == uid || isOwner(cid) || isAdmin(cid));
-        allow create: if isOwner(cid) || signedIn() && request.auth.uid == uid
+        allow read: if c_signedIn() && (request.auth.uid == uid || c_isOwner(cid) || c_isAdmin(cid));
+        allow create: if c_isOwner(cid) || c_signedIn() && request.auth.uid == uid
                       && get(/databases/$(database)/documents/companies/$(cid)).data.get('selfSignup', false) == true;
-        allow update: if isOwner(cid) || false;
-        allow delete: if isOwner(cid) || isAdmin(cid) || (signedIn() && request.auth.uid == uid);
+        allow update: if c_isOwner(cid) || false;
+        allow delete: if c_isOwner(cid) || c_isAdmin(cid) || (c_signedIn() && request.auth.uid == uid);
       }
       match /attendance/{id} {
-        allow read: if isOwner(cid) || isAdmin(cid) || isSupervisor(cid) || (memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
-        allow create: if isOwner(cid) || isAdmin(cid)
-          || (memberActive(cid)
+        allow read: if c_isOwner(cid) || c_isAdmin(cid) || c_isSupervisor(cid) || (c_memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
+        allow create: if c_isOwner(cid) || c_isAdmin(cid)
+          || (c_memberActive(cid)
               && request.resource.data.get('uid','') == request.auth.uid
-              && request.resource.data.get('name','') == memberName(cid)
+              && request.resource.data.get('name','') == c_memberName(cid)
               && request.resource.data.get('inAt',null) == request.time
               && request.resource.data.get('outAt',null) == null
               && id == request.auth.uid + '_' + request.resource.data.get('day',''));
-        allow update: if isOwner(cid) || isAdmin(cid)
-          || (memberActive(cid)
+        allow update: if c_isOwner(cid) || c_isAdmin(cid)
+          || (c_memberActive(cid)
               && resource.data.get('uid','') == request.auth.uid
               && request.resource.data.get('uid','') == resource.data.get('uid','')
               && request.resource.data.get('day','') == resource.data.get('day','')
               && request.resource.data.get('inAt',null) == resource.data.get('inAt',null)
               && request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['outAt','outDeviceId','siteId','siteName']));
-        allow delete: if isOwner(cid) || isAdmin(cid);
+        allow delete: if c_isOwner(cid) || c_isAdmin(cid);
       }
       match /advances/{id} {
-        allow read: if isPayroll(cid) || isOwner(cid) || (memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
-        allow write: if isOwner(cid) || isPayrollOnly(cid) || isOwner(cid);
+        allow read: if c_isPayroll(cid) || c_isOwner(cid) || (c_memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
+        allow write: if c_isOwner(cid) || c_isPayrollOnly(cid) || c_isOwner(cid);
       }
       match /custody_expenses/{id} {
-        allow read: if isOwner(cid) || isAdmin(cid) || isPayroll(cid) || (memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
-        allow create: if isOwner(cid) || memberActive(cid)
+        allow read: if c_isOwner(cid) || c_isAdmin(cid) || c_isPayroll(cid) || (c_memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
+        allow create: if c_isOwner(cid) || c_memberActive(cid)
           && request.resource.data.get('by','') == request.auth.uid
           && request.resource.data.get('uid','') == request.auth.uid
           && request.resource.data.get('amount',0) is number
           && request.resource.data.get('amount',0) > 0
           && request.resource.data.get('custodyId','') is string
           && request.resource.data.get('at',null) == request.time;
-        allow update, delete: if isOwner(cid) || isAdmin(cid);
+        allow update, delete: if c_isOwner(cid) || c_isAdmin(cid);
       }
       match /chat/{id} {
-        allow read: if memberActive(cid) || isOwner(cid);
-        allow create: if isOwner(cid) || (isOwner(cid)
+        allow read: if c_memberActive(cid) || c_isOwner(cid);
+        allow create: if c_isOwner(cid) || (c_isOwner(cid)
                           && request.resource.data.get('uid','') == request.auth.uid
                           && request.resource.data.get('at',null) == request.time)
-          || (memberActive(cid)
+          || (c_memberActive(cid)
               && request.resource.data.get('uid','') == request.auth.uid
-              && request.resource.data.get('name','') == memberName(cid)
+              && request.resource.data.get('name','') == c_memberName(cid)
               && request.resource.data.get('at',null) == request.time);
-        allow update, delete: if isOwner(cid) || isAdmin(cid);
+        allow update, delete: if c_isOwner(cid) || c_isAdmin(cid);
       }
       match /reports/{id} {
-        allow read: if isOwner(cid) || isAdmin(cid) || isSupervisor(cid) || (memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
-        allow create: if isOwner(cid) || memberActive(cid)
+        allow read: if c_isOwner(cid) || c_isAdmin(cid) || c_isSupervisor(cid) || (c_memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
+        allow create: if c_isOwner(cid) || c_memberActive(cid)
           && request.resource.data.get('uid','') == request.auth.uid
           && request.resource.data.get('at',null) == request.time
           && id == request.auth.uid + '_' + request.resource.data.get('day','');
-        allow update: if isOwner(cid) || isAdmin(cid);
-        allow delete: if isOwner(cid) || isAdmin(cid);
+        allow update: if c_isOwner(cid) || c_isAdmin(cid);
+        allow delete: if c_isOwner(cid) || c_isAdmin(cid);
       }
       match /payroll/{uid} {
-        allow read: if isPayroll(cid) || isOwner(cid) || (memberActive(cid) && request.auth.uid == uid);
-        allow write: if isOwner(cid) || isPayrollOnly(cid) || isOwner(cid);
+        allow read: if c_isPayroll(cid) || c_isOwner(cid) || (c_memberActive(cid) && request.auth.uid == uid);
+        allow write: if c_isOwner(cid) || c_isPayrollOnly(cid) || c_isOwner(cid);
         match /months/{m} {
-          allow read: if isPayroll(cid) || isOwner(cid) || (memberActive(cid) && request.auth.uid == uid);
-          allow write: if isOwner(cid) || isPayrollOnly(cid) || isOwner(cid);
+          allow read: if c_isPayroll(cid) || c_isOwner(cid) || (c_memberActive(cid) && request.auth.uid == uid);
+          allow write: if c_isOwner(cid) || c_isPayrollOnly(cid) || c_isOwner(cid);
         }
       }
       match /sites/{id} {
-        allow read: if memberActive(cid) || isOwner(cid);
-        allow create, update: if isOwner(cid) || isSupervisor(cid) || isOwner(cid);
-        allow delete: if isOwner(cid) || isAdmin(cid);
+        allow read: if c_memberActive(cid) || c_isOwner(cid);
+        allow create, update: if c_isOwner(cid) || c_isSupervisor(cid) || c_isOwner(cid);
+        allow delete: if c_isOwner(cid) || c_isAdmin(cid);
       }
       match /tasks/{id} {
-        allow read: if isOwner(cid) || isAdmin(cid) || isSupervisor(cid)
-          || (memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
-        allow create, delete: if isOwner(cid) || isSupervisor(cid) || isOwner(cid);
-        allow update: if isOwner(cid) || isSupervisor(cid) || isOwner(cid)
-          || (memberActive(cid) && resource.data.get('uid','') == request.auth.uid
+        allow read: if c_isOwner(cid) || c_isAdmin(cid) || c_isSupervisor(cid)
+          || (c_memberActive(cid) && resource.data.get('uid','') == request.auth.uid);
+        allow create, delete: if c_isOwner(cid) || c_isSupervisor(cid) || c_isOwner(cid);
+        allow update: if c_isOwner(cid) || c_isSupervisor(cid) || c_isOwner(cid)
+          || (c_memberActive(cid) && resource.data.get('uid','') == request.auth.uid
               && request.resource.data.get('uid','') == resource.data.get('uid','')
               && request.resource.data.get('status','') is string);
       }
 
       // سجلات الترحيل: للمالك بس
       match /_migrate/{id} {
-        allow read, write: if isOwner(cid);
+        allow read, write: if c_isOwner(cid);
       }
     }
 
