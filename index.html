@@ -318,7 +318,7 @@ const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth
 const AR='٠١٢٣٤٥٦٧٨٩';
 const toNum=v=>{const s=String(v==null?'':v).replace(/[٠-٩]/g,d=>AR.indexOf(d)).replace(/[٫]/g,'.').replace(/[,٬\s]/g,'');const x=parseFloat(s);return isFinite(x)?x:0};
 const DEFAULTS={
-  company:'الوطنية للتبريد والتكييف', dept:'ادارة التسويق والمبيعات', phones:'01024700495 _ 01272300103',
+  company:'الوطنية للتبريد والتكييف', dept:'ادارة التسويق والمبيعات', phones:'01024700495 · 01272300103',
   currency:'ج.م', arabicDigits:true, stamp:false, nextNo:101,
   expCats:['خامات','العدد','بنزين','اعاشة'],
   closing:'نتمنى ان ينول العرض قبول سيادتكم ......',
@@ -333,6 +333,7 @@ let S={settings:{...DEFAULTS},customers:[],quotes:[],ledger:[],warehouses:[],ite
 function dig(s){return S.settings.arabicDigits?String(s).replace(/\d/g,d=>AR[d]).replace(/,/g,'٬').replace(/\./g,'٫'):String(s)}
 const n=x=>dig((Math.round((+x||0)*100)/100).toLocaleString('en-US',{maximumFractionDigits:2}));
 const money=x=>n(x)+(S.settings.currency?' '+S.settings.currency:'');
+const fmtPhones=v=>String(v==null?'':v).split(/[_|,،\/]+|\s-\s/).map(x=>x.trim()).filter(Boolean).join(' · ');
 const fmtDate=iso=>{if(!iso)return '';const p=iso.split('-');return dig(+p[2]+'/'+(+p[1])+'/'+p[0])};
 /* تاريخ بالكتابة يوم/شهر/سنة — نفس ترتيب اليوم في البرنامج كله، ومش معتمد على لغة الموبايل */
 const isoToDMY=iso=>{const p=String(iso||'').split('-');return p.length===3&&p[0].length===4?(String(+p[2]).padStart(2,'0')+'/'+String(+p[1]).padStart(2,'0')+'/'+p[0]):''};
@@ -1095,7 +1096,7 @@ function stmtData(cid,from,to){
 /* ============ paper documents ============ */
 /* رأس المستند: اللوجو + أرقام التليفون والقسم من الإعدادات + خط رفيع. مستخدم في عرض السعر وكشف الحساب والتقارير */
 function docHead(title){
-  const s=S.settings||{},ph=String(s.phones||"").trim(),dp=String(s.dept||"").trim();
+  const s=S.settings||{},ph=fmtPhones(s.phones),dp=String(s.dept||"").trim();
   const line=(ph||dp)?`<div class="d-contacts">${ph?`<bdi>${esc(ph)}</bdi>`:""}${(ph&&dp)?`<span class="sep">·</span>`:""}${dp?esc(dp):""}</div>`:"";
   return `<div class="d-head"><div class="d-brand"><img class="d-logo" src="${LOGO}" alt="${esc(s.company||"")}">${line}</div><div class="d-title">${esc(title)}</div></div>`+
    `<div class="d-rule"></div>`;
@@ -1129,7 +1130,7 @@ ${docHead('كشف حساب')}
 </div>`;
 }
 
-function signHTML(){const s=S.settings;return (s.stamp&&STAMP_OK)?`<div class="d-sign"><img class="d-stamp" src="${STAMP}" alt="ختم الشركة"></div>`:`<div class="d-sign"><b>${esc(s.company)}</b><br>${esc(s.dept)}<br><bdi>${esc(s.phones)}</bdi></div>`}
+function signHTML(){const s=S.settings;return (s.stamp&&STAMP_OK)?`<div class="d-sign"><img class="d-stamp" src="${STAMP}" alt="ختم الشركة"></div>`:`<div class="d-sign"><b>${esc(s.company)}</b><br>${esc(s.dept)}<br><bdi>${esc(fmtPhones(s.phones))}</bdi></div>`}
 /* ============ export: PDF ============ */
 async function saveFile(name,data){
   const blob=data instanceof Blob?data:new Blob([data],{type:'application/json'});
@@ -1221,7 +1222,7 @@ async function exportDocx(bodyXml,name,btn){
   }catch(e){console.error(e);toast('تعذر إنشاء ملف Word')}
   finally{if(btn){btn.disabled=false;btn.textContent=old}}
 }
-function signDocx(){const s=S.settings;return (s.stamp&&STAMP_OK)?X.img():X.p(X.r(s.company,{b:1,sz:24}),{after:20})+X.p(X.r(s.dept),{after:20})+X.p(X.r(s.phones),{after:0})}
+function signDocx(){const s=S.settings;return (s.stamp&&STAMP_OK)?X.img():X.p(X.r(s.company,{b:1,sz:24}),{after:20})+X.p(X.r(s.dept),{after:20})+X.p(X.r(fmtPhones(s.phones)),{after:0})}
 function quoteDocx(q){
   const s=S.settings,t=totals(q),A='0A6C8B',W=9906,ws=[1000,4506,2000,2400];
   const head=['الكمية','البيان','سعر الوحدة','الإجمالي'].map((h,i)=>X.tc(X.r(h,{b:1,sz:22}),ws[i],{fill:'DCECF2',jc:'center'})).join('');
