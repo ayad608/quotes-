@@ -468,7 +468,7 @@ function saveSettings(){
    الفكرة: نسأل عن رقم النسخة، ولما يبقى فيه جديد بنستنى «لحظة آمنة»:
    مفيش إدخال جاري، مفيش كتابة شغالة، مفيش كتابة فشلت، ومفيش تأكيد مستني.
    في الخلفية بنأجل، وأول ما يرجع للواجهة بنحدّث. */
-const APP_V=49;
+const APP_V=50;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null};
 function updInputsDirty(){
   try{
@@ -569,6 +569,7 @@ async function initStore(){
       if(L&&(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length)&&localStorage.getItem(key)!=='done')MIG={on:true,done:0,total:0,failed:0,err:''};
     }catch(e){}
     render();startSync();
+    setTimeout(()=>{try{migrateCosts()}catch(e){}},1500);
     try{updStart()}catch(e){}
   });
 }
@@ -588,7 +589,8 @@ async function pushAll(o){
 
 /* ============ cloud: init, auth gate, sync ============ */
 function localOnly(){return !CLOUD||AUTH.state!=='ready'}
-function isOwner(){return !CLOUD||!!(MEM&&(MEM.role==='owner'||isPlatformOwner()))}
+/* «الإدارة» = المالك أو مالك البرنامج. مش مالك برنامج: مفيش شركات ولا تنقّل بينها. */
+function isOwner(){return !CLOUD||!!(MEM&&(MEM.role==='owner'||MEM.role==='admin'||isPlatformOwner()))}
 function roleTxt(){
   if(isPlatformOwner())return 'الإدارة';
   const r=String((MEM&&MEM.role)||'');
@@ -609,7 +611,7 @@ async function initFirebase(){
   if(EMU){const q=new URLSearchParams(location.search);
           try{auM.connectAuthEmulator(auth,'http://127.0.0.1:'+(q.get('eap')||'9099'),{disableWarnings:true})}catch(e){}
           try{fsM.connectFirestoreEmulator(db,'127.0.0.1',+(q.get('efp')||'8080'))}catch(e){}}
-  FB.api={setDoc:fsM.setDoc,getDoc:fsM.getDoc,doc:fsM.doc,deleteDoc:fsM.deleteDoc,collection:fsM.collection,onSnapshot:fsM.onSnapshot,getDocs:fsM.getDocs,query:fsM.query,where:fsM.where,limit:fsM.limit,serverTimestamp:fsM.serverTimestamp,
+  FB.api={setDoc:fsM.setDoc,getDoc:fsM.getDoc,doc:fsM.doc,deleteDoc:fsM.deleteDoc,collection:fsM.collection,onSnapshot:fsM.onSnapshot,getDocs:fsM.getDocs,query:fsM.query,where:fsM.where,limit:fsM.limit,serverTimestamp:fsM.serverTimestamp,deleteField:fsM.deleteField,updateDoc:fsM.updateDoc,
     signInWithEmailAndPassword:auM.signInWithEmailAndPassword,signOut:auM.signOut,sendPasswordResetEmail:auM.sendPasswordResetEmail,onAuthStateChanged:auM.onAuthStateChanged,clearCache:fsM.clearIndexedDbPersistence};
   installTenantPaths();
   FB.app=app;FB.auth=auth;FB.db=db;
@@ -654,17 +656,70 @@ function normSettings(v){const o={...DEFAULTS,...(v||{})};if(CNAME)o.company=CNA
 function normRow(col,d,id){
   const o={...(d||{}),id:id};
   if(col==='moves'){o.qty=toNum(o.qty);o.type=(o.type==='out'||o.type==='adjust')?o.type:'in';o.at=o.at&&o.at.toMillis?o.at.toMillis():o.at}
-  if(col==='items'){o.chiller=o.chiller||{};o.part=o.part||{};o.photos=Array.isArray(o.photos)?o.photos:[];o.price=toNum(o.price);o.minQty=toNum(o.minQty)}
+  if(col==='items'){o.chiller=o.chiller||{};o.part=o.part||{};o.photos=Array.isArray(o.photos)?o.photos:[];o.price=toNum(o.price);o.minQty=toNum(o.minQty);delete o.cost;delete o.lastCost;delete o.lastCostDate}
   if(col==='quotes'){o.items=Array.isArray(o.items)?o.items.map(it=>({q:toNum(it&&it.q),desc:String((it&&it.desc)||''),price:toNum(it&&it.price)})):[];o.terms=Array.isArray(o.terms)?o.terms:[];o.no=toNum(o.no);o.vatPct=toNum(o.vatPct)}
   if(col==='ledger'){o.amount=toNum(o.amount)}
   return o;
 }
 const COLS=['customers','quotes','ledger','warehouses','items','moves'];
+/* ===== أسعار الشراء: مجموعة مستقلة جوه الشركة، قراءتها للإدارة بس =====
+   الصنف مابقاش فيه تكلفة خالص؛ الشاشات كلها بتقرا من هنا. */
+let COSTS={},COSTS_DENIED=false,COSTMIG={done:false,moved:0,failed:0,ran:false};
+function costRec(id){return COSTS[id]||null}
+function costOf(id){const c=costRec(id);return toNum(c&&c.cost)}
+function lastCostOf(id){const c=costRec(id);return toNum(c&&c.lastCost)}
+function costDateOf(id){const c=costRec(id);return String((c&&c.lastCostDate)||'')}
+/* ===== نقل أسعار الشراء من مستند الصنف لمجموعة costs — مرة واحدة =====
+   بنكتب الـ costs الأول وبعدها بنمسح الخانات من الصنف، فلو حصل قطع في النص
+   القيمة تكون اتنقلت ومفيش حاجة ضاعت. ومانكتبش علامة «خلص» غير لما كله ينجح. */
+async function migrateCosts(force){
+  if(!CLOUD||!isOwner()||!CID)return;
+  if(COSTMIG.ran&&!force)return;
+  COSTMIG.ran=true;
+  try{
+    const done=await FB.api.getDoc(FB.api.doc(FB.db,'records','costmig_v1'));
+    if(done.exists()&&!force){
+      const v=done.data()||{};COSTMIG.done=true;COSTMIG.moved=toNum(v.moved);COSTMIG.failed=0;softRender();return;
+    }
+    const sn=await FB.api.getDocs(FB.api.collection(FB.db,'items'));
+    let moved=0,failed=0;
+    for(const d of sn.docs){
+      const v=d.data()||{};
+      const hasC=(v.cost!==undefined&&v.cost!==null),hasL=(v.lastCost!==undefined&&v.lastCost!==null),hasD=(v.lastCostDate!==undefined&&v.lastCostDate!==null);
+      if(!hasC&&!hasL&&!hasD)continue;
+      try{
+        const rec={cost:toNum(v.cost)};
+        if(hasL)rec.lastCost=toNum(v.lastCost);
+        if(hasD)rec.lastCostDate=String(v.lastCostDate);
+        await FB.api.setDoc(FB.api.doc(FB.db,'costs',d.id),rec,{merge:true});
+        await FB.api.updateDoc(FB.api.doc(FB.db,'items',d.id),{cost:FB.api.deleteField(),lastCost:FB.api.deleteField(),lastCostDate:FB.api.deleteField()});
+        COSTS[d.id]=Object.assign({},COSTS[d.id]||{},rec);
+        moved++;
+      }catch(e){failed++}
+    }
+    COSTMIG.moved=moved;COSTMIG.failed=failed;COSTMIG.done=(failed===0);
+    if(failed===0){
+      await FB.api.setDoc(FB.api.doc(FB.db,'records','costmig_v1'),{moved:moved,at:FB.api.serverTimestamp(),by:FB.uid});
+      if(moved)toast('اتنقل '+dig(moved)+' سعر شراء لمكانه الجديد');
+    }else{
+      toast('نقل أسعار الشراء محتاج محاولة تانية ('+dig(failed)+' صنف)');
+    }
+    softRender();
+  }catch(e){console.error('costmig',e)}
+}
+function costPut(itemId,o){
+  if(!isOwner())return false;
+  const rec=Object.assign({},o,{by:FB.uid,byName:meName(),at:Date.now()});
+  COSTS[itemId]=Object.assign({},COSTS[itemId]||{},rec);
+  if(localOnly())return true;
+  FB.api.setDoc(FB.api.doc(FB.db,'costs',itemId),rec,{merge:true}).catch(e=>syncError(e));
+  return true;
+}
 /* ================= الشركات =================
    كل سجل بيلزمه شركة. تحويل المسار بيحصل في مكان واحد (installTenantPaths)
    فباقي الكود بيكتب أسماء المجموعات زي ما هو، والتحويل بيضيف companies/{CID}. */
 let CID='', CNAME='', COYS=[], COYS_DOC=false, MEM=null, PO=false;
-const TENANT_COLS={customers:1,quotes:1,ledger:1,warehouses:1,items:1,moves:1,cash:1,custody:1,
+const TENANT_COLS={costs:1,customers:1,quotes:1,ledger:1,warehouses:1,items:1,moves:1,cash:1,custody:1,
   custody_expenses:1,transfers:1,photos:1,store:1,attendance:1,advances:1,chat:1,tasks:1,
   sites:1,reports:1,payroll:1,expenseReports:1,records:1,settings:1};
 const OLD_META=/^(users_index|migr2|cash_|cust_|custody_|perm_)/;
@@ -934,13 +989,11 @@ function applyPurchase(p){
   lines.forEach(it=>addMove({itemId:it.itemId,whId:p.whId,type:'in',qty:toNum(it.qty),date:p.date,note:'فاتورة شراء '+n(p.no)}));
   lines.forEach(it=>{
     const src=itemById(it.itemId);if(!src)return;
-    const cur=toNum(before[it.itemId]),cc=toNum(src.cost),q=toNum(it.qty),c=toNum(it.cost);
+    const cur=toNum(before[it.itemId]),cc=costOf(it.itemId),q=toNum(it.qty),c=toNum(it.cost);
     const nq=cur+q;
-    const o=clean(src);delete o.isNew;delete o._q;
-    o.lastCost=c;o.lastCostDate=p.date;
     /* لو مفيش تكلفة مسجلة قبل كده، التكلفة تبقى سعر الشراء نفسه مش متوسط مع صفر */
-    o.cost=(cur>0&&cc>0)?Math.round(((cur*cc)+(q*c))/nq*100)/100:c;
-    put('items',o);
+    const nc=(cur>0&&cc>0)?Math.round(((cur*cc)+(q*c))/nq*100)/100:c;
+    costPut(it.itemId,{cost:nc,lastCost:c,lastCostDate:p.date});
   });
   dirty();
 }
@@ -988,6 +1041,12 @@ function startSync(){
     S.suppliers=su;S.purchases=pu;S.contracts=co;S.visits=vi;S.banks=bk;S.cheques=cq;
     OLD_CASH=lc;OLD_CUST=ld;applyMerge();softRender();
   },e=>{});
+  // أسعار الشراء: مجموعة مستقلة، قراءتها للإدارة بس
+  if(isOwner()){
+    FB.api.onSnapshot(FB.api.collection(FB.db,'costs'),snap=>{
+      COSTS={};snap.docs.forEach(d=>{COSTS[d.id]=d.data()||{}});COSTS_DENIED=false;softRender();
+    },()=>{COSTS={};COSTS_DENIED=true;softRender()});
+  }
   // الخزينة مجموعة مستقلة: صاحب قسم الخزينة (أو المالك) بس بيقراها
   if(cashOK()){
     FB.api.onSnapshot(FB.api.collection(FB.db,'cash'),snap=>{
@@ -1050,7 +1109,9 @@ async function pushRecord(col,rec){
       if(!data.date)data.date=today();
     }else if(col==='meta'){delete data.id}
     else{data.by=data.by||FB.uid;data.byName=data.byName||meName();if(!data.at)data.at=Date.now()}
+    if(col==='items'){delete data.cost;delete data.lastCost;delete data.lastCostDate}
     if(col==='meta')await FB.api.setDoc(FB.api.doc(FB.db,'meta',rec.id||'settings'),data);
+    else if(col==='items')await FB.api.setDoc(FB.api.doc(FB.db,'items',rec.id),data,{merge:true});
     else await FB.api.setDoc(FB.api.doc(FB.db,col,rec.id),data);
     return true;
   }catch(e){console.error('push failed',col,rec&&rec.id,e);
@@ -1865,12 +1926,13 @@ function itemsHTML(){
   <div class="f"><label>الإجمالي</label><div class="num" style="min-height:48px;display:flex;align-items:center;font-weight:700" id="lt${i}">${n(toNum(it.q)*toNum(it.price))}</div></div></div>${lineMargin(it)}</div>`).join('');
 }
 function lineMargin(it){
+  if(!isOwner())return '';
   const src=it.itemId?itemById(it.itemId):null;
   if(!src||!toNum(src.cost))return '';
   const c=toNum(it.q)*toNum(src.cost),s=toNum(it.q)*toNum(it.price),m=s-c;
   return `<div class="note" style="margin-top:-4px">التكلفة ${money(c)} · المكسب <b style="color:${m>=0?'var(--good)':'var(--bad)'}">${money(m)}</b>${s?` (${Math.round(m/s*100)}%)`:''}</div>`;
 }
-function quoteCost(){let cost=0,known=0;D.items.forEach(it=>{const src=it.itemId?itemById(it.itemId):null;if(src&&toNum(src.cost)){cost+=toNum(it.q)*toNum(src.cost);known++}});return {cost,known}}
+function quoteCost(){if(!isOwner())return {cost:0,known:0};let cost=0,known=0;D.items.forEach(it=>{const src=it.itemId?itemById(it.itemId):null;if(src&&costOf(src.id)){cost+=toNum(it.q)*costOf(src.id);known++}});return {cost,known}}
 function totalsHTML(){const t=totals(D),qc=quoteCost();return `<div class="tot"><span>الإجمالي قبل الضريبة</span><span>${money(t.sub)}</span></div>
  ${qc.known?`<div class="tot"><span>التكلفة (${dig(qc.known)} بند)</span><span>${money(qc.cost)}</span></div><div class="tot"><span>المكسب</span><span style="color:${t.sub-qc.cost>=0?'var(--good)':'var(--bad)'};font-weight:700">${money(t.sub-qc.cost)}${t.sub?` (${Math.round((t.sub-qc.cost)/t.sub*100)}%)`:''}</span></div>`:''}
  ${toNum(D.vatPct)>0?`<div class="tot"><span>الضريبة ${n(toNum(D.vatPct))}%</span><span>${money(t.vat)}</span></div>`:''}
@@ -2447,6 +2509,14 @@ function expCatFormView(){
 }
 
 /* ----- settings ----- */
+function costMigCard(){
+  if(!isOwner())return '';
+  return `<div class="card"><h2>أسعار الشراء</h2>
+   <div class="spec"><span>مكانها</span><b>محفوظة في مكان منفصل — للإدارة بس</b></div>
+   <div class="spec"><span>حالة النقل</span><b>${COSTMIG.done?('تم · '+dig(COSTMIG.moved)+' صنف'):(COSTMIG.ran?'محتاج محاولة تانية':'لسه')}</b></div>
+   ${COSTMIG.failed?`<div class="note" style="color:var(--bad)">${dig(COSTMIG.failed)} صنف ما اتنقلوش. اضغط «إعادة النقل» بعد ما قواعد فايربيز تتحفظ.</div>`:''}
+   <div class="btns"><button class="btn soft" data-act="costMigNow">إعادة النقل</button></div></div>`;
+}
 function verCard(){
   return `<div class="card"><h2>النسخة</h2>
    <div class="note">رقم النسخة على الجهاز ده: <b>${APP_V}</b></div>
@@ -2590,6 +2660,7 @@ function settingsView(){
   ${companyCard()}
   ${usersCard()}
   ${verCard()}
+  ${costMigCard()}
   ${migrStatusCard()}
   ${sigCard()}
   ${CLOUD?'':`<div class="warnbox" style="width:100%">البيانات تُحفظ على هذا الجهاز فقط. خذ نسخة احتياطية من الأسفل بانتظام، وقبل مسح بيانات المتصفح أو تغيير الهاتف.</div>`}
@@ -3227,7 +3298,7 @@ let MV=null;
 function stockView(){
   const t=WHF.tab;if(t==='log')return logView();
   return bar('المخازن','','',dig(AI().length)+' صنف · '+dig(AW().length)+' مخزن')+`<div class="stack">
-  <div class="seg">${[['items','الأصناف'],['whs','المخازن'],['bal','الأرصدة'],['log','الحركات'],['sup','الموردون'],['pur','المشتريات']].map(([k,l])=>`<button data-act="stTab" data-id="${k}" class="${t===k?'on':''}">${l}</button>`).join('')}</div>
+  <div class="seg">${[['items','الأصناف'],['whs','المخازن'],['bal','الأرصدة'],['log','الحركات'],['sup','الموردون']].concat(isOwner()?[['pur','المشتريات']]:[]).map(([k,l])=>`<button data-act="stTab" data-id="${k}" class="${t===k?'on':''}">${l}</button>`).join('')}</div>
   ${t==='items'?`<div class="btns"><button class="btn pri" data-act="goScan">مسح باركود</button><button class="btn" data-act="goLabels">ملصقات</button><button class="btn" data-act="storeRebuild">تحديث المتجر</button></div><input id="ssearch" type="search" placeholder="بحث بالاسم أو الكود" value="${esc(WHF.q)}"><div id="slist" class="stack" style="padding:0"></div>`:''}
   ${t==='whs'?whsHTML():''}
   ${t==='bal'?balHTML():''}
@@ -3284,12 +3355,13 @@ async function storeDrop(it,silent){
 const storeT={};
 function storeQueue(it){clearTimeout(storeT[it.id]);storeT[it.id]=setTimeout(()=>storePush(it,true),700)}
 function suppliersInner(){
+  const can=isOwner();
   const list=S.suppliers.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
-  return list.length?list.map(s=>{const b=supBalance(s.id);
+  return list.length?list.map(s=>{const b=can?supBalance(s.id):null;
     return `<button class="row" data-act="openSup" data-id="${s.id}">
-     <div class="r1"><b>${esc(s.name)||'بدون اسم'}</b>${supChip(b)}</div>
+     <div class="r1"><b>${esc(s.name)||'بدون اسم'}</b>${can?supChip(b):''}</div>
      ${s.phone?`<div class="r2"><bdi>${esc(s.phone)}</bdi></div>`:''}
-     <div class="r3"><span>مشتريات ${money(b.inv)}</span>${b.known?`<b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.bal))}</b>`:`<b class="muted">مدفوعات غير متاحة</b>`}</div></button>`}).join('')
+     ${can?`<div class="r3"><span>مشتريات ${money(b.inv)}</span>${b.known?`<b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.bal))}</b>`:`<b class="muted">مدفوعات غير متاحة</b>`}</div>`:''}</button>`}).join('')
    :`<div class="empty">لا يوجد موردون بعد.<br>اضغط «+ مورد جديد».</div>`;
 }
 function purchasesInner(){
@@ -3574,14 +3646,15 @@ function visitView(){
 }
 
 function supplierView(){
-  const s=SUP,b=supBalance(s.id);
-  const inv=S.purchases.filter(p=>p.supplierId===s.id).slice().sort((a,b2)=>String(b2.date).localeCompare(String(a.date)));
+  const s=SUP,b=isOwner()?supBalance(s.id):null;
+  const inv=isOwner()?S.purchases.filter(p=>p.supplierId===s.id).slice().sort((a,b2)=>String(b2.date).localeCompare(String(a.date))):[];
+  const can=isOwner();
   return bar(s.isNew?'مورد جديد':esc(s.name||'مورد'),backBtn('tab','stock'),`<button class="btn pri sm" data-act="supSave">حفظ</button>`)+`<div class="stack">
    <div class="card"><h2>بيانات المورد</h2>
     <div class="f"><label for="spn">الاسم</label><input id="spn" data-sp2="name" value="${esc(s.name)}" placeholder="مثال: شركة التبريد المصرية"></div>
     <div class="f"><label for="spp">التليفون</label><input id="spp" dir="ltr" inputmode="tel" data-sp2="phone" value="${esc(s.phone)}"></div>
     <div class="f"><label for="spno">ملاحظات</label><textarea id="spno" data-sp2="notes" rows="2">${esc(s.notes)}</textarea></div></div>
-   ${s.isNew?'':`<div class="card"><h2>الحساب</h2><div class="tiles">
+   ${s.isNew?'':(can?`<div class="card"><h2>الحساب</h2><div class="tiles">
      <div class="tile"><span>مشتريات</span><b>${money(b.inv)}</b></div>
      ${b.known?`<div class="tile"><span>مدفوع</span><b>${money(b.paid)}</b></div>
      <div class="tile"><span>${b.bal>=0?'علينا':'دفعنا زيادة'}</span><b style="color:${b.bal>0?'var(--bad)':'var(--good)'}">${money(Math.abs(b.bal))}</b></div>`
@@ -3589,8 +3662,9 @@ function supplierView(){
      <div class="tile"><span>المتبقي</span><b class="muted" style="font-size:13px">غير متاح</b></div>`}</div>
     ${b.known?'':`<div class="note" style="color:var(--bad)">مدفوعات المورد بتتقرا من حركات الخزينة، وحركات الخزينة ${NA_TEXT}.</div>`}
     <div class="btns">${b.known?'<button class="btn pri" data-act="supPay">دفعة من الخزينة</button>':''}<button class="btn" data-act="supStmt">كشف حساب</button><button class="btn soft" data-act="newPur">فاتورة شراء</button></div></div>
-   <div class="card"><h2>المشتريات</h2>${inv.length?inv.map(p=>`<button class="row" data-act="openPur" data-id="${p.id}"><div class="r1"><b>فاتورة ${n(p.no)}</b><span>${money(purTotal(p))}</span></div><div class="r3"><span>${fmtDate(p.date)} · ${dig((p.items||[]).length)} بند</span></div></button>`).join(''):'<div class="note">لا توجد مشتريات من المورد ده.</div>'}</div>
-   <button class="btn dng" data-act="supDel">حذف المورد</button>`}
+   <div class="card"><h2>المشتريات</h2>${inv.length?inv.map(p=>`<button class="row" data-act="openPur" data-id="${p.id}"><div class="r1"><b>فاتورة ${n(p.no)}</b><span>${money(purTotal(p))}</span></div><div class="r3"><span>${fmtDate(p.date)} · ${dig((p.items||[]).length)} بند</span></div></button>`).join(''):'<div class="note">لا توجد مشتريات من المورد ده.</div>'}</div>`
+   :`<div class="note">حساب المورد وأسعار الشراء ظاهرة للإدارة بس.</div>`)}
+   ${s.isNew?'':`<button class="btn dng" data-act="supDel">حذف المورد</button>`}
   </div>`;
 }
 function supPayView(){
@@ -3709,7 +3783,7 @@ function itemView(){
    <div class="grid3"><div class="f"><label for="iunit">الوحدة</label><input id="iunit" data-it="unit" value="${esc(it.unit)}"></div>
    <div class="f"><label for="iprice">سعر البيع</label><input id="iprice" class="num" inputmode="decimal" data-it="price" value="${esc(it.price)}"></div>
    <div class="f"><label for="imin">حد أدنى</label><input id="imin" class="num" inputmode="decimal" data-it="minQty" value="${esc(it.minQty)}"></div></div>
-   <div class="f"><label for="icost">تكلفة الصنف (بتتحدّث لوحدها من فواتير الشراء)</label><input id="icost" class="num" inputmode="decimal" data-it="cost" value="${esc(it.cost)}"></div></div>
+   ${isOwner()?`<div class="f"><label for="icost">تكلفة الصنف (بتتحدّث لوحدها من فواتير الشراء)</label><input id="icost" class="num" inputmode="decimal" data-it="cost" value="${esc(costOf(it.id))}"></div>`:''}</div>
   <div class="card"><h2>المتجر</h2>
    <div class="swrow"><div><div class="t">نشر في المتجر</div><div class="s">يظهر في متجر الموقع بمواصفاته وصوره، من غير سعر.</div></div>
     <label class="sw"><input type="checkbox" data-storetog="1" ${it.store?'checked':''}><i></i></label></div>
@@ -3735,12 +3809,12 @@ function itemView(){
    <div class="spec"><span>الرصيد الحالي</span><b id="itot">${fmtQ(qAll(it),it.unit)}</b></div>
    <div class="spec"><span>القيمة بسعر البيع</span><b id="ival">${money(valAll(it))}</b></div>
    <div class="note">تعديل الرصيد هنا يسجل حركة تسوية بتاريخ اليوم. للحركات اليومية استخدم «وارد» و«منصرف».</div></div>
-  <div class="card"><h2>التكلفة والمكسب</h2>
-   ${toNum(it.cost)?`<div class="spec"><span>التكلفة (متوسط مرجّح)</span><b>${money(it.cost)}</b></div>
-    ${toNum(it.lastCost)?`<div class="spec"><span>آخر سعر شراء</span><b>${money(it.lastCost)}${it.lastCostDate?' · '+fmtDate(it.lastCostDate):''}</b></div>`:''}
+  ${isOwner()?`<div class="card"><h2>التكلفة والمكسب</h2>
+   ${costOf(it.id)?`<div class="spec"><span>التكلفة (متوسط مرجّح)</span><b>${money(costOf(it.id))}</b></div>
+    ${lastCostOf(it.id)?`<div class="spec"><span>آخر سعر شراء</span><b>${money(lastCostOf(it.id))}${costDateOf(it.id)?' · '+fmtDate(costDateOf(it.id)):''}</b></div>`:''}
     <div class="spec"><span>سعر البيع</span><b>${money(it.price)}</b></div>
-    <div class="spec"><span>المكسب للوحدة</span><b style="color:${toNum(it.price)>=toNum(it.cost)?'var(--good)':'var(--bad)'}">${money(toNum(it.price)-toNum(it.cost))}${toNum(it.price)?` (${Math.round((toNum(it.price)-toNum(it.cost))/toNum(it.price)*100)}%)`:''}</b></div>`
-   :`<div class="note">التكلفة بتتسجل لوحدها لما تعمل فاتورة شراء، أو اكتبها في «بيانات أساسية».</div>`}</div>
+    <div class="spec"><span>المكسب للوحدة</span><b style="color:${toNum(it.price)>=costOf(it.id)?'var(--good)':'var(--bad)'}">${money(toNum(it.price)-costOf(it.id))}${toNum(it.price)?` (${Math.round((toNum(it.price)-costOf(it.id))/toNum(it.price)*100)}%)`:''}</b></div>`
+   :`<div class="note">التكلفة بتتسجل لوحدها لما تعمل فاتورة شراء، أو اكتبها في «بيانات أساسية».</div>`}</div>`:''}
   ${it.isNew?'':`<div class="card"><h2>حركة المخزن</h2>
    <div class="btns"><button class="btn soft" data-act="mvIn">+ وارد</button><button class="btn soft" data-act="mvOut">− منصرف</button></div>
    ${MV?mvFormHTML():''}
@@ -3916,8 +3990,8 @@ const acts={
   supSave(){if(!String(SUP.name||'').trim()){toast('اكتب اسم المورد');return}
     const o=clean(SUP);delete o.isNew;if(!supPut(o))return;SUP.isNew=false;toast('تم حفظ المورد');go('stock')},
   supDel(d,b){confirmTap(b,()=>{const id=SUP.id;supDel(id);toast('تم حذف المورد');SUP=null;go('stock')})},
-  supPay(){PAY={amount:'',date:today(),note:''};go('supay')},
-  supPaySave(){const a=toNum(PAY.amount);if(!a){toast('اكتب المبلغ');return}
+  supPay(){if(!isOwner()){toast('الإدارة بس');return}PAY={amount:'',date:today(),note:''};go('supay')},
+  supPaySave(){if(!isOwner()){toast('الإدارة بس');return}const a=toNum(PAY.amount);if(!a){toast('اكتب المبلغ');return}
     const s=SUP;
     if(!cashPut({id:uid(),date:PAY.date||today(),type:'out',amount:a,desc:'دفعة لمورد: '+String(s.name||''),supplierId:s.id,cat:'موردين',note:PAY.note||''}))return;
     toast('تم تسجيل الدفعة في الخزينة');PAY=null;go('supplier')},
@@ -3956,16 +4030,17 @@ const acts={
     if(!visPut(v))return;toast('تم تأجيل الزيارة إلى '+fmtDate(nd));CON=clean(conOf(v.contractId)||{});CON.isNew=false;
     if(CON.id)go('contract');else go('contracts')},
   visUndo(d,b){confirmTap(b,()=>{const v=clean(VIS);v.status='pending';v.doneDate='';if(!visPut(v))return;toast('تم إلغاء تسجيل الزيارة');VIS=clean(v);render()})},
-  supStmt(){SST={from:'',to:''};go('supstmt')},
+  costMigNow(){migrateCosts(true)},
+  supStmt(){if(!isOwner()){toast('الإدارة بس');return}SST={from:'',to:''};go('supstmt')},
   async ssPdf(d,b){if(!cashOK()){toast(NA_TEXT);return}const x=supStmtData(SUP.id,SST.from,SST.to);await exportPdf(supStmtDoc(SUP,x,SST.from,SST.to),'كشف-مورد-'+(SUP.name||'')+'.pdf',b)},
   ssPrint(){if(!cashOK()){toast(NA_TEXT);return}const x=supStmtData(SUP.id,SST.from,SST.to);printDoc(supStmtDoc(SUP,x,SST.from,SST.to))},
-  newPur(){if(!S.suppliers.length){toast('أضف مورد أولا');return}
+  newPur(){if(!isOwner()){toast('الإدارة بس');return}if(!S.suppliers.length){toast('أضف مورد أولا');return}
     if(!AI().length){toast('أضف أصنافا أولا');return}
     PUR={id:uid(),isNew:true,no:nextPurNo(),date:today(),supplierId:SUP?SUP.id:(S.suppliers[0]||{}).id,whId:(AW()[0]||{}).id||'',note:'',items:[{itemId:'',desc:'',qty:'',cost:''}]};go('purchase')},
-  openPur(d){const p=S.purchases.find(x=>x.id===d.id);if(!p)return;PUR=clean(p);PUR.isNew=false;go('purchase')},
+  openPur(d){if(!isOwner()){toast('الإدارة بس');return}const p=S.purchases.find(x=>x.id===d.id);if(!p)return;PUR=clean(p);PUR.isNew=false;go('purchase')},
   purAdd(){if(!PUR)return;PUR.items.push({itemId:'',desc:'',qty:'',cost:''});render()},
   purDelLine(d){if(!PUR)return;PUR.items.splice(+d.id,1);if(!PUR.items.length)PUR.items.push({itemId:'',desc:'',qty:'',cost:''});render()},
-  purSave(){if(!PUR)return;
+  purSave(){if(!isOwner()){toast('الإدارة بس');return}if(!PUR)return;
     if(!PUR.supplierId){toast('اختر المورد');return}
     const lines=PUR.items.filter(it=>it.itemId&&toNum(it.qty)>0);
     if(!lines.length){toast('أضف بند فيه صنف وكمية');return}
