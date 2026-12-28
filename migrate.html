@@ -227,7 +227,7 @@ async function copyMembers(){
   let n=0;
   for(const uid of Object.keys(M)){
     const m=M[uid];
-    let role='editor';
+    let role='employee';
     // صاحب البرنامج: عضويته «الإدارة» مش «مسؤول المرتبات» — الملكية بتيجي من users/{uid} مش من العضوية
     if(uid===me.uid)role='admin';
     else if(String(m.uRole||'').toLowerCase()==='owner'||String(m.uRole||'').trim()==='مالك')role='owner';
@@ -236,7 +236,8 @@ async function copyMembers(){
     else if(m.sRole==='employee')role='employee';
     else if(m.uRole==='viewer')role='viewer';
     const active=(m.uActive!==false)&&(m.sActive!==false)&&(m.pActive!==false);
-    const doc={name:String(m.name||'موظف'),email:String(m.email||''),role,active,
+    const nm=String(m.name||'').trim();
+    const doc={name:(nm.length>=2?nm:'موظف'),email:String(m.email||''),role,active,
       sections:Array.isArray(m.sections)?m.sections:ALLSECTIONS.slice(),
       supervisor:!!m.supervisor,createdAt:api.serverTimestamp()};
     if(m.deviceId)doc.deviceId=m.deviceId;
