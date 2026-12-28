@@ -588,6 +588,14 @@ async function pushAll(o){
 /* ============ cloud: init, auth gate, sync ============ */
 function localOnly(){return !CLOUD||AUTH.state!=='ready'}
 function isOwner(){return !CLOUD||!!(MEM&&(MEM.role==='owner'||isPlatformOwner()))}
+function roleTxt(){
+  if(isPlatformOwner())return 'الإدارة';
+  const r=String((MEM&&MEM.role)||'');
+  if(r==='admin')return 'الإدارة';
+  if(r==='owner')return 'مالك';
+  if(FB.me&&FB.me.role==='viewer')return 'مشاهدة';
+  return 'مستخدم';
+}
 function meName(){return (FB.me&&FB.me.name)||''}
 
 async function initFirebase(){
@@ -2424,7 +2432,8 @@ function accountView(){
   <div class="card"><h2>الحساب</h2>
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
    <div class="spec"><span>البريد</span><b dir="ltr">${esc(FB.email||'')}</b></div>
-   <div class="spec"><span>الصلاحية</span><b>${(FB.me&&FB.me.role==='viewer')?'مشاهدة':'مستخدم'}</b></div>
+   <div class="spec"><span>الصلاحية</span><b>${roleTxt()}</b></div>
+   ${isPlatformOwner()?'<div class="spec"><span>الملكية</span><b>مالك البرنامج — كل الصلاحيات</b></div>':''}
    <div class="spec"><span>الاتصال</span><b>${FB.offline?'غير متصل':'متصل'}</b></div>
    <div class="spec"><span>الأقسام المسموحة</span><b>${secs.length?esc(secs.join(' · ')):'لا شيء'}</b></div>
    <div class="note">لو محتاج قسم تاني، كلّم المسؤول عن البرنامج.</div>
@@ -2559,7 +2568,8 @@ function settingsView(){
   ${CLOUD?`<div class="card"><h2>الحساب</h2>
    <div class="spec"><span>المستخدم</span><b>${esc(meName())}</b></div>
    <div class="spec"><span>البريد</span><b dir="ltr">${esc(FB.email||'')}</b></div>
-   <div class="spec"><span>الصلاحية</span><b>${(MEM&&(MEM.role==='admin'||(MEM.role==='owner'&&isPlatformOwner())))?'الإدارة':(isOwner()?'مالك':(FB.me&&FB.me.role==='viewer'?'مشاهدة':'مستخدم'))}</b></div>
+   <div class="spec"><span>الصلاحية</span><b>${roleTxt()}</b></div>
+   ${isPlatformOwner()?'<div class="spec"><span>الملكية</span><b>مالك البرنامج — كل الصلاحيات</b></div>':''}
    <div class="spec"><span>المسجل في فايربيز</span><b>${esc((FB.me&&FB.me.rawName)||'—')} · ${esc((FB.me&&FB.me.rawRole)||'—')}</b></div>
    <div class="note" style="font-size:11px;direction:ltr;text-align:left">${esc((FB.me&&FB.me.raw)||'')}</div>
    <div class="spec"><span>الاتصال</span><b>${FB.offline?'غير متصل':'متصل'}</b></div>
