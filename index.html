@@ -296,6 +296,20 @@ input:focus,select:focus,textarea:focus{background:var(--surface);border-color:v
 .sw i::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:21px;height:21px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .sw input:checked + i{background:var(--good)}
 .sw input:checked + i::after{inset-inline-start:22px}
+/* شاشة مزامنة المستخدمين: كل مستخدم في كارت لوحده */
+.usync-note{font-size:12.5px;line-height:1.8;color:var(--muted);margin:0 0 12px}
+.ulist{display:flex;flex-direction:column;gap:10px;margin:0 0 14px}
+.ucard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface);display:flex;flex-direction:row;gap:10px;align-items:flex-start}
+.ucard.sel{border-color:var(--accent);background:var(--accent-soft)}
+.ucard .ubody{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+.uck{flex:0 0 auto;width:24px;height:24px;border-radius:7px;border:1.5px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:transparent;margin-top:2px}
+.uck.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.ucard .unote{font-size:11.5px;color:var(--muted);line-height:1.6}
+.ucard.sel .unote{color:var(--accent)}
+.ucard .uname{font-weight:700;font-size:15px;line-height:1.4}
+.ucard .uemail{font-size:12.5px;color:var(--muted);text-align:left;direction:ltr}
+.ucard .uchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.usync-btns{display:flex;gap:8px;flex-wrap:wrap}
 </style>
 
 </head><body>
@@ -1407,7 +1421,7 @@ const V2S={quotes:'quotes',quote:'quotes',stock:'stock',wh:'stock',item:'stock',
   cash:'cash',cashnew:'cash',custody:'custody',custodyemp:'custody',custodyedit:'custody',
   expenses:'expenses',expcat:'expenses',expnewcat:'expenses',
   customers:'customers',customer:'customers',statement:'customers',settings:'settings',
-  banks:'banks',bank:'banks',trnew:'banks',chqs:'banks',chq:'banks',scan:'stock',labels:'stock',newuser:'settings',sigpad:'settings',supplier:'stock',supay:'stock',purchase:'stock',supstmt:'stock',
+  banks:'banks',bank:'banks',trnew:'banks',chqs:'banks',chq:'banks',scan:'stock',labels:'stock',newuser:'settings',sigpad:'settings',usersync:'settings',supplier:'stock',supay:'stock',purchase:'stock',supstmt:'stock',
   contracts:'contracts',contract:'contracts',visit:'contracts'};
 const PERM={};
 function allSections(){return SECTIONS.map(x=>x[0])}
@@ -1480,6 +1494,51 @@ async function loadRoster(){
   }else ROSTER=[];
   return ROSTER;
 }
+/* ===== مزامنة المستخدمين: دمج بيزوّد بس =====
+   المصادر: users_index (الأساس) + users + staff + مفاتيح perms.
+   مايمسحش حد أبدًا، ومايحفظش لو الناتج فاضي أو أقل من القايمة الحالية. */
+let SYNC=null;
+function syncSources(){
+  const base=((ROSTER&&Array.isArray(ROSTER))?ROSTER:[]).map(u=>({...u}));
+  const seen={};base.forEach(u=>{if(u&&u.uid)seen[u.uid]=1});
+  const add=[];
+  const push=(uid,src,name,email,active)=>{
+    uid=String(uid||'').trim();if(!uid||seen[uid])return;
+    seen[uid]=1;
+    const nm=String(name==null?'':name).trim(),em=String(email==null?'':email).trim();
+    add.push({uid:uid,name:nm,email:em,active:active!==false,src:src,
+      hasAcc:!!(nm||em),on:!!(nm||em)});
+  };
+  (S.users||[]).forEach(u=>push(u&&u.uid,'حسابات فايربيز',u&&u.name,u&&u.email,u&&u.active));
+  (STAFF||[]).forEach(x=>push(x&&x.uid,'برنامج الحضور',x&&x.name,x&&x.email,!((x&&x.active===false)||(x&&x.removed===true))));
+  Object.keys(PERM||{}).forEach(uid=>push(uid,'مستند صلاحيات','','',true));
+  return {base:base,add:add};
+}
+function syncOpen(){SYNC=syncSources();go('usersync')}
+function syncSel(){return ((SYNC&&SYNC.add)||[]).filter(a=>a&&a.on)}
+function syncToggle(id){
+  if(!SYNC||!Array.isArray(SYNC.add))return;
+  const a=SYNC.add.find(x=>x&&x.uid===id);
+  if(!a)return;
+  a.on=!a.on;
+  render();
+}
+async function syncApply(){
+  if(!SYNC)return;
+  const add=syncSel();
+  if(!add.length){toast('مفيش حد محدد يضاف');return}
+  const merged=(SYNC.base||[]).concat(add.map(a=>({uid:a.uid,name:a.name,email:a.email,role:'editor',active:a.active!==false,at:Date.now()})));
+  const cur=((ROSTER&&Array.isArray(ROSTER))?ROSTER:[]).length;
+  if(!merged.length){toast('مش هحفظ قايمة فاضية');return}
+  if(merged.length<cur){toast('مش هحفظ قايمة أقل من الحالية');return}
+  const seen={},clean2=[];
+  merged.forEach(u=>{if(u&&u.uid&&!seen[u.uid]){seen[u.uid]=1;clean2.push(u)}});
+  if(clean2.length<cur){toast('مش هحفظ قايمة أقل من الحالية');return}
+  ROSTER=clean2;
+  await saveRoster();
+  toast('اتضاف '+dig(add.length)+' مستخدم للقايمة');
+  SYNC=null;go('settings');
+}
 async function saveRoster(){
   const list=(ROSTER||[]).map(u=>({uid:u.uid,name:String(u.name||''),email:String(u.email||''),role:u.role==='owner'?'owner':'editor',active:u.active!==false,at:u.at||Date.now()}));
   return cloudSet('meta',{id:'users_index',list,by:FB.uid,at:Date.now()});
@@ -1540,7 +1599,7 @@ function render(){
     else if(v==='customer')h=customerView();else if(v==='statement')h=statementView();
     else if(v==='stock')h=stockView();else if(v==='wh')h=whView();else if(v==='item')h=itemView();else if(v==='log')h=logView();
     else if(v==='scan')h=scanView();else if(v==='labels')h=labelsView();
-    else if(v==='newuser')h=newUserView();else if(v==='sigpad')h=sigPadView();
+    else if(v==='newuser')h=newUserView();else if(v==='sigpad')h=sigPadView();else if(v==='usersync')h=userSyncView();
     else if(v==='contracts')h=contractsView();else if(v==='contract')h=contractView();else if(v==='visit')h=visitView();
     else if(v==='supplier')h=supplierView();else if(v==='supay')h=supPayView();else if(v==='purchase')h=purView();else if(v==='supstmt')h=supStmtView();
     else if(v==='cash')h=cashView();else if(v==='cashnew')h=cashFormView();
@@ -2214,14 +2273,15 @@ function usersCard(){
       <div class="tabs" style="flex-wrap:wrap">${SECTIONS.map(([k,l])=>`<button data-act="permToggle" data-id="${esc(u.uid)}" data-sec="${k}" class="${secs.indexOf(k)>=0?'on':''}">${l}</button>`).join('')}</div>
       <div class="btns"><button class="btn sm soft" data-act="permAll" data-id="${esc(u.uid)}">كل الأقسام</button><button class="btn sm soft" data-act="permNone" data-id="${esc(u.uid)}">بدون أقسام</button></div>`}
       ${(mine||own)?'':`<div class="btns">
-        <button class="btn sm" data-act="userToggle" data-id="${esc(u.uid)}">${off?'تشغيل الحساب':'إيقاف الحساب'}</button>
-        <button class="btn sm soft" data-act="userReset" data-id="${esc(u.uid)}">إرسال رابط كلمة السر</button>
-        <button class="btn sm dng" data-act="userRemove" data-id="${esc(u.uid)}">مسح من البرنامج</button></div>`}
+        <button class="btn sm ${off?'':'dng'}" data-act="userRevoke" data-id="${esc(u.uid)}">${off?'رجّع الوصول':'إلغاء الوصول'}</button>
+        <button class="btn sm soft" data-act="userReset" data-id="${esc(u.uid)}">إرسال رابط كلمة السر</button></div>
+        <div class="note">${off?'الوصول ملغي: الحساب مش بيدخل ولا بيقرا بيانات، والسجل باقي. تقدر ترجّعه في أي وقت.':'إلغاء الوصول بيقفل الحساب فورًا (دخول وقراءة) والسجل بيفضل موجود.'}</div>`}
     </div>`}).join('');
   return `<div class="card"><h2>المستخدمون والصلاحيات</h2>
    ${rows||'<div class="note">مفيش مستخدمين للقراءة دلوقتي.</div>'}
    <div class="note">الصلاحيات دي بتخفي الأقسام عن الموظف جوه البرنامج، ومش بتمنع حد فاهم إنه يفتح البيانات بطريقة تانية.</div>
-   <div class="btns"><button class="btn pri" data-act="goNewUser">+ موظف جديد</button></div></div>`;
+   <div class="btns"><button class="btn pri" data-act="goNewUser">+ موظف جديد</button><button class="btn soft" data-act="syncOpen">مزامنة المستخدمين</button></div>
+   <div class="note">«مزامنة» بتضيف أي حساب موجود في فايربيز أو برنامج الحضور ومش ظاهر هنا. بتزوّد بس — مابتشيلش حد.</div></div>`;
 }
 function migrStatusCard(){
   if(!CLOUD||!isOwner())return '';
@@ -2247,6 +2307,27 @@ function sigPadView(){
     <div class="btns"><button class="btn" data-act="sigClear">مسح</button><button class="btn soft" data-act="sigCancel">إلغاء</button></div>
     <div class="note">ارسم بإصبعك جوه المربع. التوقيع بيتحفظ مرة واحدة، وبيظهر جنب اسمك على كل حركة بتسجلها.</div></div></div>`;
 }
+function userSyncView(){
+  const add=(SYNC&&SYNC.add)||[];
+  const selN=add.filter(a=>a&&a.on).length;
+  const rows=add.map(a=>`<div class="ucard ${a.on?'sel':''}" data-act="syncToggle" data-id="${esc(a.uid)}">
+      <div class="uck ${a.on?'on':''}">✓</div>
+      <div class="ubody">
+        <div class="uname">${esc(a.name||'بدون اسم')}</div>
+        <div class="uemail">${esc(a.email||'بدون إيميل')}</div>
+        <div class="uchips"><span class="chip">${esc(a.src)}</span>${a.active?'<span class="chip ok">هيشتغل</span>':'<span class="chip owe">موقوف</span>'}</div>
+        ${a.hasAcc?'':'<div class="unote">مستند صلاحيات من غير حساب — مش هيتضاف إلا لو علّمت عليه</div>'}
+      </div>
+    </div>`).join('');
+  return bar('مزامنة المستخدمين',backBtn('tab','settings'))+`<div class="stack">
+   <div class="card">
+    <h2>اللي هيضاف (${dig(selN)} من ${dig(add.length)})</h2>
+    <div class="usync-note">علّم على اللي عايز تضيفه. الدمج بيزوّد بس: مفيش حد هيتشال، ومفيش صلاحيات هتتغير. اللي هيتضاف بيبدأ من غير أي أقسام، وتقدر تظبطه بعد كده.</div>
+    ${add.length?`<div class="ulist">${rows}</div>`:'<div class="note">مفيش حد جديد. كل الحسابات الموجودة في فايربيز وبرنامج الحضور والصلاحيات موجودة عندك بالفعل.</div>'}
+    <div class="usync-btns">${add.length?`<button class="btn pri" data-act="syncApply" ${selN?'':'disabled'}>إضافة ${dig(selN)} مستخدم</button>`:''}<button class="btn soft" data-act="syncCancel">إلغاء</button></div>
+   </div></div>`;
+}
+
 function newUserView(){
   return bar('موظف جديد',backBtn('tab','settings'),`<button class="btn pri sm" data-act="userCreate">إنشاء</button>`)+`<div class="stack">
    <div class="card"><h2>بيانات الموظف</h2>
@@ -3660,6 +3741,10 @@ const acts={
     PUR=null;go('stock')},
   purDel(d,b){confirmTap(b,()=>{const p=PUR;reversePurchase(p);purDel(p.id);toast('اتحذفت الفاتورة وعكسنا حركة المخزن');PUR=null;go('stock')})},
   goNewUser(){NU={name:'',email:'',password:'',sections:['stock'],busy:false};go('newuser')},
+  syncOpen(){syncOpen()},
+  syncToggle(d){syncToggle(d.id)},
+  async syncApply(){await syncApply()},
+  syncCancel(){SYNC=null;go('settings')},
   nuSec(d){if(!NU)return;const k=d.id,i=NU.sections.indexOf(k);if(i>=0)NU.sections.splice(i,1);else NU.sections.push(k);render()},
   async userCreate(){
     if(!NU||NU.busy)return;
@@ -3676,6 +3761,23 @@ const acts={
       toast('تم إنشاء حساب '+name);
       NU=null;go('settings');
     }catch(e){NU.busy=false;toast(e.message||'تعذر إنشاء الحساب');render()}
+  },
+  async userRevoke(d){
+    const u=roster().find(x=>x.uid===d.id);if(!u)return;
+    if(u.role==='owner'||u.uid===FB.uid){toast('حساب المالك مايتلغيش من هنا');return}
+    const secs=(PERM[u.uid]&&Array.isArray(PERM[u.uid].sections))?PERM[u.uid].sections.slice():[];
+    if(u.active===false){
+      u.active=true;ROSTER=roster();
+      await saveRoster();
+      await cloudSet('perms',{id:u.uid,sections:secs,active:true,by:FB.uid,byName:meName(),at:Date.now()});
+      toast('رجّعنا وصول '+(u.name||u.email||'المستخدم'));
+    }else{
+      u.active=false;ROSTER=roster();
+      await saveRoster();
+      await cloudSet('perms',{id:u.uid,sections:secs,active:false,by:FB.uid,byName:meName(),at:Date.now(),revokedAt:Date.now()});
+      toast('اتلغى وصول '+(u.name||u.email||'المستخدم')+' — البيانات والسجل باقيين');
+    }
+    render();
   },
   async userToggle(d){
     const u=roster().find(x=>x.uid===d.id);if(!u)return;
