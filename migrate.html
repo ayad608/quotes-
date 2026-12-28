@@ -228,7 +228,9 @@ async function copyMembers(){
   for(const uid of Object.keys(M)){
     const m=M[uid];
     let role='editor';
-    if(String(m.uRole||'').toLowerCase()==='owner'||String(m.uRole||'').trim()==='مالك')role='owner';
+    // صاحب البرنامج: عضويته «الإدارة» مش «مسؤول المرتبات» — الملكية بتيجي من users/{uid} مش من العضوية
+    if(uid===me.uid)role='admin';
+    else if(String(m.uRole||'').toLowerCase()==='owner'||String(m.uRole||'').trim()==='مالك')role='owner';
     else if(m.sRole==='admin')role='admin';
     else if(m.sRole==='payroll')role='payroll';
     else if(m.sRole==='employee')role='employee';
