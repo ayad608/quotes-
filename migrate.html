@@ -242,8 +242,20 @@ async function copyMembers(){
       supervisor:!!m.supervisor,createdAt:api.serverTimestamp()};
     if(m.deviceId)doc.deviceId=m.deviceId;
     if(m.username)doc.username=m.username;
-    await api.setDoc(api.doc(DB,'companies',CID,'members',uid),doc,{merge:true});
-    await api.setDoc(api.doc(DB,'memberships',uid),{list:[{cid:CID,name:companyName,role}]});
+    try{
+      await api.setDoc(api.doc(DB,'companies',CID,'members',uid),doc,{merge:true});
+    }catch(e){
+      log('✗ فشل: companies/'+CID+'/members/'+uid+'\n   الاسم: '+(doc.name||'—')+' · الدور: '+role+' · نشط: '+active
+          +'\n   الحقول: '+Object.keys(doc).join(', ')
+          +'\n   الخطأ: '+String((e&&e.message)||e),'bad');
+      throw e;
+    }
+    try{
+      await api.setDoc(api.doc(DB,'memberships',uid),{list:[{cid:CID,name:companyName,role}]});
+    }catch(e){
+      log('✗ فشل: memberships/'+uid+'\n   الخطأ: '+String((e&&e.message)||e),'bad');
+      throw e;
+    }
     n++;
   }
   st.copied['__members']={done:true,n};save();
