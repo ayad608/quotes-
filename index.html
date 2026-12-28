@@ -468,7 +468,7 @@ function saveSettings(){
    الفكرة: نسأل عن رقم النسخة، ولما يبقى فيه جديد بنستنى «لحظة آمنة»:
    مفيش إدخال جاري، مفيش كتابة شغالة، مفيش كتابة فشلت، ومفيش تأكيد مستني.
    في الخلفية بنأجل، وأول ما يرجع للواجهة بنحدّث. */
-const APP_V=48;
+const APP_V=49;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null};
 function updInputsDirty(){
   try{
@@ -550,12 +550,13 @@ async function initStore(){
   catch(e){console.error(e);clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);AUTH={state:'error',err:(e&&e.message==='timeout')?'التحميل واخد وقت طويل. اتأكد إن النت شغال وجرب تاني.':'تعذر تحميل البرنامج. اتأكد إن النت شغال وجرب تاني.',busy:false};render();return}
   FB.api.onAuthStateChanged(auth,async u=>{
     clearTimeout(BOOT_T1);clearTimeout(BOOT_T2);
-    if(!u){FB.uid='';FB.me=null;FB.synced=false;AUTH={state:'login',err:'',busy:false,slow:0};render();return}
+    if(!u){FB.uid='';FB.me=null;PO=false;FB.synced=false;AUTH={state:'login',err:'',busy:false,slow:0};render();return}
     FB.uid=u.uid;FB.email=u.email||'';
     try{await resolveCompany(u.uid)}catch(e){}
     if(!CID){AUTH={state:'nocompany',err:'',busy:false};render();return}
     try{await loadMe(u.uid)}
     catch(e){AUTH={state:'denied',err:(e&&e.message==='inactive')?'الحساب موقوف':'الحساب مش مضاف في البرنامج',busy:false};render();return}
+    try{await healOwnerMember()}catch(e){}
     try{
       let pd=await FB.api.getDoc(FB.api.doc(FB.db,'perms',u.uid));
       if(!pd.exists())pd=await FB.api.getDoc(FB.api.doc(FB.db,'meta','perm_'+u.uid)); // لحد ما الترحيل يتم
@@ -644,7 +645,10 @@ async function loadMe(uid){
   if(!v)throw new Error('nomember');
   if(v.active===false)throw new Error('inactive');
   FB.me=meFromData(uid,v);MEM=v;
-  try{const ud=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));if(ud.exists()){const uu=ud.data()||{};FB.me.platformOwner=['owner','admin','administrator','مالك','مدير','أدمن'].indexOf(String(uu.role||'').trim().toLowerCase())>=0}}catch(e){}
+  try{const ud=await FB.api.getDoc(FB.api.doc(FB.db,'users',uid));if(ud.exists()){const uu=ud.data()||{};
+    const rr=String(uu.role||'').trim().toLowerCase();
+    if(rr)PO=['owner','admin','administrator','مالك','مدير','أدمن'].indexOf(rr)>=0;
+    if(FB.me)FB.me.platformOwner=PO}}catch(e){}
 }
 function normSettings(v){const o={...DEFAULTS,...(v||{})};if(CNAME)o.company=CNAME;if(!Array.isArray(o.terms))o.terms=[...DEFAULTS.terms];if(!Array.isArray(o.expCats))o.expCats=[...DEFAULTS.expCats];delete o.id;return o}
 function normRow(col,d,id){
@@ -659,7 +663,7 @@ const COLS=['customers','quotes','ledger','warehouses','items','moves'];
 /* ================= الشركات =================
    كل سجل بيلزمه شركة. تحويل المسار بيحصل في مكان واحد (installTenantPaths)
    فباقي الكود بيكتب أسماء المجموعات زي ما هو، والتحويل بيضيف companies/{CID}. */
-let CID='', CNAME='', COYS=[], MEM=null;
+let CID='', CNAME='', COYS=[], MEM=null, PO=false;
 const TENANT_COLS={customers:1,quotes:1,ledger:1,warehouses:1,items:1,moves:1,cash:1,custody:1,
   custody_expenses:1,transfers:1,photos:1,store:1,attendance:1,advances:1,chat:1,tasks:1,
   sites:1,reports:1,payroll:1,expenseReports:1,records:1,settings:1};
@@ -687,7 +691,10 @@ function installTenantPaths(){
   FB.api.doc=wrap(FB.api.doc);
   FB.api.collection=wrap(FB.api.collection);
 }
-function isPlatformOwner(){return !!(FB.me&&FB.me.platformOwner)}
+/* ملكية البرنامج: علامة واحدة ثابتة (PO) + عضوية «مالك» في الشركة الحالية.
+   مش مربوطة بكائن FB.me لوحده، لأنه بيتبني من جديد مع كل تحديث لملف المستخدم،
+   وكان ده اللي بيخفي زر «شركة جديدة» بعد أول تحديث. */
+function isPlatformOwner(){return !!(PO||(MEM&&String(MEM.role||'')==='owner')||(FB.me&&FB.me.platformOwner))}
 async function resolveCompany(uid){
   COYS=[];
   let saved='';try{saved=localStorage.getItem('quotes-cid')||''}catch(e){}
@@ -717,12 +724,30 @@ async function createCompany(name){
   await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid),{name:nm,phone:'',address:'',currency:'ج.م',
     tz:'Africa/Cairo',active:true,selfSignup:false,createdAt:FB.api.serverTimestamp(),createdBy:FB.uid});
   await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid,'members',FB.uid),{name:memName,email:FB.email||'',
-    role:'admin',active:true,sections:allSections(),supervisor:false,createdAt:FB.api.serverTimestamp()});
+    role:'owner',active:true,sections:allSections(),supervisor:false,createdAt:FB.api.serverTimestamp()});
   await FB.api.setDoc(FB.api.doc(FB.db,'companies',cid,'settings','app'),Object.assign({},DEFAULTS,{company:nm,nextNo:101}));
   const list=COYS.filter(x=>x.cid).map(x=>({cid:x.cid,name:x.name,role:x.role})).concat([{cid:cid,name:nm,role:'owner'}]);
   await FB.api.setDoc(FB.api.doc(FB.db,'memberships',FB.uid),{list:list});
   await switchCompany(cid);
   return true;
+}
+/* عضوية مالك البرنامج في الشركة لازم تكون «مالك» مش «مدير».
+   القواعد بتسمح بكتابة memberships لمالك البرنامج بس — فالكتابة نفسها هي الاختبار:
+   نجحت يعني هو مالك البرنامج فعلاً، وبعدها نصحّح صفّه هو (c_isOwner بتسمح له). */
+async function healOwnerMember(){
+  try{
+    if(!MEM||!CID)return;
+    const role=String(MEM.role||'');
+    if(role==='owner'){PO=true;if(FB.me)FB.me.platformOwner=true;return}
+    if(role!=='admin')return;
+    const list=(COYS||[]).filter(x=>x.cid).map(x=>({cid:x.cid,name:x.name,role:x.cid===CID?'owner':x.role}));
+    try{await FB.api.setDoc(FB.api.doc(FB.db,'memberships',FB.uid),{list:list});COYS=list}
+    catch(e){return}                 /* مش مالك برنامج — عادي، مفيش تصحيح */
+    PO=true;
+    try{await FB.api.setDoc(FB.api.doc(FB.db,'companies',CID,'members',FB.uid),{role:'owner'},{merge:true})}catch(e){}
+    MEM.role='owner';
+    FB.me=meFromData(FB.uid,MEM);FB.me.platformOwner=true;softRender();
+  }catch(e){}
 }
 async function loadMembers(){
   try{const sn=await FB.api.getDocs(FB.api.collection(FB.db,'companies',CID,'members'));
@@ -941,7 +966,9 @@ function startSync(){
     softRender();
   },e=>syncError(e));
   FB.api.onSnapshot(FB.api.doc(FB.db,'users',FB.uid),snap=>{
-    if(snap.exists()){FB.me=meFromData(FB.uid,snap.data()||{});softRender()}
+    if(snap.exists()){const uu=snap.data()||{};const rr=String(uu.role||'').trim().toLowerCase();
+      if(rr)PO=['owner','admin','administrator','مالك','مدير','أدمن'].indexOf(rr)>=0;
+      FB.me=meFromData(FB.uid,uu);FB.me.platformOwner=PO;softRender()}
   },()=>{});
   FB.api.onSnapshot(FB.api.collection(FB.db,'meta'),snap=>{
     const ca=[],cu=[],su=[],pu=[],co=[],vi=[],bk=[],tr=[],cq=[],lc=[],ld=[];
@@ -2545,7 +2572,7 @@ function companiesView(){
   const rows=COYS.filter(x=>x.cid).map(x=>`<div class="spec"><span>${esc(x.name||x.cid)}</span><b>${x.cid===CID?'الحالية':`<button class="btn sm" data-act="pickCo" data-id="${esc(x.cid)}">فتح</button>`}</b></div>`).join('');
   return bar('الشركات',backBtn('tab','settings'))+`<div class="stack">
   <div class="card"><h2>الشركات</h2>${rows||'<div class="note">مفيش شركات.</div>'}</div>
-  ${isPlatformOwner()?`<div class="btns"><button class="btn pri" data-act="newCo">شركة جديدة</button></div>`:''}
+  ${isPlatformOwner()?`<div class="btns"><button class="btn pri" data-act="newCo">شركة جديدة</button></div>`:'<div class="note">إنشاء شركة جديدة متاح لمالك البرنامج.</div>'}
   </div>`;
 }
 function newCompanyView(){
