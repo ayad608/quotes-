@@ -468,7 +468,7 @@ function saveSettings(){
    الفكرة: نسأل عن رقم النسخة، ولما يبقى فيه جديد بنستنى «لحظة آمنة»:
    مفيش إدخال جاري، مفيش كتابة شغالة، مفيش كتابة فشلت، ومفيش تأكيد مستني.
    في الخلفية بنأجل، وأول ما يرجع للواجهة بنحدّث. */
-const APP_V=51;
+const APP_V=52;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null};
 function updInputsDirty(){
   try{
@@ -2541,6 +2541,29 @@ function accountView(){
    <button class="btn" data-act="doLogout">تسجيل الخروج</button></div>
    ${sigCard()}</div>`;
 }
+/* ===== بيانات الدخول (اسم المستخدم / البريد / كلمة السر) =====
+   كلمة سر فايربيز نفسها مش بتتقرا (مشفّرة). اللي بيتخزن هنا هي الكلمة اللي الإدارة
+   بتحطها بنفسها في خانة «كلمة السر» — بتتحفظ في مستند العضوية (loginPw) وبنسيبها
+   في الكارت عشان تقدر تدّيها للموظف. */
+function credLines(u){
+  const em=String(u.email||'').trim(),un=String(u.username||'').trim();
+  const pw=String(u.loginPw||'');
+  const id=esc(u.uid);
+  return `<div class="spec"><span>اسم المستخدم</span><b dir="ltr">${esc(un||'—')}</b></div>
+      <div class="spec"><span>البريد (للدخول)</span><b dir="ltr">${esc(em||'—')}</b></div>
+      <div class="spec"><span>كلمة السر</span><b dir="ltr">${pw?esc(pw):'—'}</b></div>
+      <div class="f"><label for="cr_${id}">${pw?'تغيير كلمة السر':'حفظ كلمة السر'}</label>
+        <input id="cr_${id}" dir="ltr" autocomplete="new-password" placeholder="اكتب كلمة السر هنا"></div>
+      <div class="btns"><button class="btn sm soft" data-act="credSave" data-id="${id}">حفظ كلمة السر</button>${pw?`<button class="btn sm soft" data-act="credCopy" data-id="${id}">نسخ بيانات الدخول</button>`:''}</div>`;
+}
+function fallbackCopy(txt,cb){
+  try{
+    const ta=document.createElement('textarea');ta.value=txt;
+    ta.style.position='fixed';ta.style.top='0';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.focus();ta.select();
+    document.execCommand('copy');document.body.removeChild(ta);cb();
+  }catch(e){toast('تعذر النسخ — اكتبها بإيدك')}
+}
 function usersRowsHTML(){
   const q=USF.q.trim().toLowerCase();
   const all=roster().filter(u=>u&&u.uid);
@@ -2555,9 +2578,9 @@ function usersRowsHTML(){
     const created=u.createdAt?(u.createdAt.toMillis?u.createdAt.toMillis():u.createdAt):0;
     return `<div class="urow">
       <div class="r1"><b>${esc(u.name||uname||u.email||'مستخدم')}</b>${mine?'<span class="chip">أنت</span>':''}<span class="chip">${esc(role)}</span>${u.supervisor?'<span class="chip">مشرف</span>':''}${u.deviceId?'<span class="chip">جهاز مربوط</span>':''}${off?'<span class="chip owe">موقوف</span>':''}${SIGS[u.uid]?'':'<span class="chip">مفيش توقيع</span>'}</div>
-      ${sub?`<div class="note" dir="ltr" style="text-align:left">${esc(sub)}</div>`:''}
       ${u.phone?`<div class="note" dir="ltr" style="text-align:left">${esc(u.phone)}</div>`:''}
       ${created?`<div class="note">اتعمل في ${fmtDate(new Date(created).toISOString().slice(0,10))}</div>`:''}
+      ${credLines(u)}
       ${full?`<div class="note">${u.role==='owner'?'المالك':'الإدارة'} بيشوف كل الأقسام.</div>`:`
       <div class="tabs" style="flex-wrap:wrap">${SECTIONS.map(([k,l])=>`<button data-act="permToggle" data-id="${esc(u.uid)}" data-sec="${k}" class="${secs.indexOf(k)>=0?'on':''}">${l}</button>`).join('')}</div>
       <div class="btns"><button class="btn sm soft" data-act="permAll" data-id="${esc(u.uid)}">كل الأقسام</button><button class="btn sm soft" data-act="permNone" data-id="${esc(u.uid)}">بدون أقسام</button></div>`}
@@ -2573,6 +2596,7 @@ function usersCard(){
   return `<div class="card"><h2>المستخدمون والصلاحيات</h2>
    <input id="usearch" type="search" placeholder="بحث بالاسم أو اسم المستخدم أو البريد أو الصلاحية" value="${esc(USF.q)}">
    <div id="ulist">${usersRowsHTML()}</div>
+   <div class="note">كارت كل مستخدم فيه اسم المستخدم والبريد وكلمة السر اللي إنت حفظتها. الدخول بيتم بالبريد، واسم المستخدم بيظهر لو حطيته. كلمات السر القديمة اللي اتسجلت قبل كده مش متخزنة عندنا — اكتبها مرة واحدة في الخانة واتحفظ، وبعدها بتظهر في الكارت.</div>
    <div class="note">الصلاحيات دي بتخفي الأقسام عن الموظف جوه البرنامج، ومش بتمنع حد فاهم إنه يفتح البيانات بطريقة تانية.</div>
    <div class="btns"><button class="btn pri" data-act="goNewUser">+ موظف جديد</button><button class="btn soft" data-act="syncOpen">مزامنة المستخدمين</button></div>
    <div class="note">«مزامنة» بتضيف أي حساب موجود في فايربيز أو برنامج الحضور ومش ظاهر هنا. بتزوّد بس — مابتشيلش حد.</div></div>`;
@@ -4095,8 +4119,9 @@ const acts={
          من غيره الموظف بيدخل البرنامج ومالوش وصول لأي حاجة. */
       await FB.api.setDoc(FB.api.doc(FB.db,'companies',CID,'members',uid),{
         name:name,email:email,username:'',role:role,active:true,sections:secs,supervisor:false,
+        loginPw:pw,loginPwAt:FB.api.serverTimestamp(),loginPwBy:FB.uid,
         createdAt:FB.api.serverTimestamp(),by:FB.uid,byName:meName()});
-      try{ROSTER=roster().concat([{uid,name,email,role:role,active:true,sections:secs}]);await saveRoster()}catch(e){}
+      try{ROSTER=roster().concat([{uid,name,email,role:role,active:true,sections:secs,loginPw:pw}]);await saveRoster()}catch(e){}
       await loadMembers();
       toast('تم إنشاء حساب '+name+' ('+(ROLE_LBL[role]||'موظف')+')');
       NU=null;go('settings');
@@ -4121,6 +4146,27 @@ const acts={
     const u=roster().find(x=>x.uid===d.id);if(!u||!u.email){toast('مفيش بريد للمستخدم ده');return}
     try{await FB.api.sendPasswordResetEmail(FB.auth,u.email);toast('اتبعت رابط تغيير كلمة السر على '+u.email)}
     catch(e){toast('تعذر إرسال الرابط')}
+  },
+  async credSave(d){
+    const u=roster().find(x=>x.uid===d.id);if(!u)return;
+    const el=$('#cr_'+String(d.id||''));
+    const pw=String((el&&el.value)||'').trim();
+    if(pw.length<6){toast('كلمة السر ٦ حروف على الأقل');return}
+    try{
+      await FB.api.setDoc(FB.api.doc(FB.db,'companies',CID,'members',u.uid),
+        {loginPw:pw,loginPwAt:FB.api.serverTimestamp(),loginPwBy:FB.uid},{merge:true});
+    }catch(e){toast('تعذر حفظ كلمة السر — جرّب تاني');return}
+    u.loginPw=pw;
+    toast('اتحفظت كلمة السر لـ '+(u.name||u.username||u.email||'المستخدم'));
+    render();
+  },
+  credCopy(d){
+    const u=roster().find(x=>x.uid===d.id);if(!u)return;
+    const em=String(u.email||'').trim(),un=String(u.username||'').trim(),pw=String(u.loginPw||'');
+    const txt='اسم المستخدم: '+(un||em)+'\nالبريد: '+em+'\nكلمة السر: '+(pw||'—')+'\nرابط البرنامج: https://ayad608.github.io/quotes-/';
+    const done=()=>toast('اتنسخت بيانات الدخول');
+    try{navigator.clipboard.writeText(txt).then(done).catch(()=>fallbackCopy(txt,done))}
+    catch(e){fallbackCopy(txt,done)}
   },
   userRemove(d,b){
     const u=roster().find(x=>x.uid===d.id);if(!u)return;
