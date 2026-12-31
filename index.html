@@ -468,7 +468,7 @@ function saveSettings(){
    الفكرة: نسأل عن رقم النسخة، ولما يبقى فيه جديد بنستنى «لحظة آمنة»:
    مفيش إدخال جاري، مفيش كتابة شغالة، مفيش كتابة فشلت، ومفيش تأكيد مستني.
    في الخلفية بنأجل، وأول ما يرجع للواجهة بنحدّث. */
-const APP_V=53;
+const APP_V=54;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null};
 function updInputsDirty(){
   try{
@@ -569,7 +569,7 @@ async function initStore(){
       if(L&&(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length)&&localStorage.getItem(key)!=='done')MIG={on:true,done:0,total:0,failed:0,err:''};
     }catch(e){}
     render();startSync();
-    setTimeout(()=>{try{migrateCosts()}catch(e){};try{migrateStorePII()}catch(e){}},1500);
+    setTimeout(()=>{try{migrateCosts()}catch(e){};try{migrateStorePII()}catch(e){};try{migrateStoreFix()}catch(e){}},1500);
     try{updStart()}catch(e){}
   });
 }
@@ -741,6 +741,51 @@ async function migrateStorePII(force){
     if(failed===0)await FB.api.setDoc(FB.api.doc(FB.db,'records','storepii_v1'),{cleaned:cleaned,removed:removed,at:FB.api.serverTimestamp()});
     if(cleaned)toast('اتشالت بيانات النشر من '+dig(cleaned)+' صنف في المتجر');
   }catch(e){console.error('storepii',e)}
+}
+/* ============ المتجر: تصحيح أسماء الأصناف ============
+   تصحيحات مقصودة على نصوص المتجر، مربوطة بكود الصنف مش باسمه.
+   بتشتغل مرة واحدة، ولو النص اتصلّح خلاص مش بتكتب حاجة تاني. */
+const STOREFIX={
+  'ELM01042':{name:'فلتر زيت ترين 1042'},
+  'C-30E75':{name:'Filter dryer Sporlan'},
+  '06EA 660 104':{name:'Suction Valve Carrier'},
+  'Kit07614':{name:'فلتر زيت ترين 7614'},
+  'ELM01405':{name:'فلتر زيت ترين 1405'},
+  'Ch142':{name:'شيلر skm حصان 75'},
+  'Ch153':{name:'شيلر ترين ١١٠ حصان Water-Cooled'},
+  'Ch151':{name:'شيلر يورك ٢٥٠ حصان Water-Cooled'},
+  'Ch148':{name:'شيلر كليفت ٢٥٠ حصان'},
+  'Ch159':{brand:'Carrier'},
+  'Ch1130':{brand:'Clivet'}
+};
+let STFIX={ran:false,done:false,fixed:0,failed:0};
+async function migrateStoreFix(force){
+  if(!CLOUD||!isOwner()||!CID)return;
+  if(STFIX.ran&&!force)return;
+  STFIX.ran=true;
+  try{
+    const mk=await FB.api.getDoc(FB.api.doc(FB.db,'records','storefix_v1'));
+    if(mk.exists()&&!force){STFIX.done=true;STFIX.fixed=toNum((mk.data()||{}).fixed);return}
+    const sn=await FB.api.getDocs(window.FBRAW.collection(FB.db,'companies',CID,'store'));
+    let fixed=0,failed=0;
+    for(const d of sn.docs){
+      const v=d.data()||{};
+      const f=STOREFIX[String(v.code||'').trim()];
+      if(!f)continue;
+      const upd={};
+      if(f.name&&String(v.name||'')!==f.name)upd.name=f.name;
+      if(f.brand){
+        const ks=(v.specsK||[]).map(String),vs=(v.specsV||[]).map(String);
+        const i=ks.indexOf('الماركة');
+        if(i>=0&&vs[i]!==f.brand){vs[i]=f.brand;upd.specsK=ks;upd.specsV=vs}
+      }
+      if(!Object.keys(upd).length)continue;
+      try{await FB.api.updateDoc(d.ref,upd);fixed++}catch(e){failed++}
+    }
+    STFIX.fixed=fixed;STFIX.failed=failed;STFIX.done=(failed===0);
+    if(failed===0)await FB.api.setDoc(FB.api.doc(FB.db,'records','storefix_v1'),{fixed:fixed,at:FB.api.serverTimestamp()});
+    if(fixed)toast('اتصلّح '+dig(fixed)+' اسم صنف في المتجر');
+  }catch(e){console.error('storefix',e)}
 }
 function costPut(itemId,o){
   if(!isOwner())return false;
