@@ -468,7 +468,7 @@ function saveSettings(){
    الفكرة: نسأل عن رقم النسخة، ولما يبقى فيه جديد بنستنى «لحظة آمنة»:
    مفيش إدخال جاري، مفيش كتابة شغالة، مفيش كتابة فشلت، ومفيش تأكيد مستني.
    في الخلفية بنأجل، وأول ما يرجع للواجهة بنحدّث. */
-const APP_V=52;
+const APP_V=53;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null};
 function updInputsDirty(){
   try{
@@ -569,7 +569,7 @@ async function initStore(){
       if(L&&(L.customers.length||L.quotes.length||L.ledger.length||L.warehouses.length||L.items.length||L.moves.length)&&localStorage.getItem(key)!=='done')MIG={on:true,done:0,total:0,failed:0,err:''};
     }catch(e){}
     render();startSync();
-    setTimeout(()=>{try{migrateCosts()}catch(e){}},1500);
+    setTimeout(()=>{try{migrateCosts()}catch(e){};try{migrateStorePII()}catch(e){}},1500);
     try{updStart()}catch(e){}
   });
 }
@@ -613,6 +613,7 @@ async function initFirebase(){
           try{fsM.connectFirestoreEmulator(db,'127.0.0.1',+(q.get('efp')||'8080'))}catch(e){}}
   FB.api={setDoc:fsM.setDoc,getDoc:fsM.getDoc,doc:fsM.doc,deleteDoc:fsM.deleteDoc,collection:fsM.collection,onSnapshot:fsM.onSnapshot,getDocs:fsM.getDocs,query:fsM.query,where:fsM.where,limit:fsM.limit,serverTimestamp:fsM.serverTimestamp,deleteField:fsM.deleteField,updateDoc:fsM.updateDoc,
     signInWithEmailAndPassword:auM.signInWithEmailAndPassword,signOut:auM.signOut,sendPasswordResetEmail:auM.sendPasswordResetEmail,onAuthStateChanged:auM.onAuthStateChanged,clearCache:fsM.clearIndexedDbPersistence};
+  window.FBRAW={doc:FB.api.doc,collection:FB.api.collection};
   installTenantPaths();
   FB.app=app;FB.auth=auth;FB.db=db;
   return auth;
@@ -706,6 +707,40 @@ async function migrateCosts(force){
     }
     softRender();
   }catch(e){console.error('costmig',e)}
+}
+/* ============ المتجر: تنظيف مستندات النشر ============
+   مجموعة المتجر بتتقرا من غير تسجيل دخول، فمستند الصنف لازم يبقى فيه بيانات الصنف بس.
+   by (uid اللي نشر) و byName (اسمه) و cid (رقم الشركة) اتشالوا من كود النشر،
+   ودي بتنضّف اللي اتنشر قبل كده مرة واحدة. */
+let STPII={ran:false,done:false,cleaned:0,failed:0};
+async function migrateStorePII(force){
+  if(!CLOUD||!isOwner())return;
+  if(STPII.ran&&!force)return;
+  STPII.ran=true;
+  try{
+    const mk=await FB.api.getDoc(FB.api.doc(FB.db,'records','storepii_v1'));
+    if(mk.exists()&&!force){const v=mk.data()||{};STPII.done=true;STPII.cleaned=toNum(v.cleaned);return}
+    let cleaned=0,removed=0,failed=0;
+    if(CID){
+      try{
+        const sn=await FB.api.getDocs(window.FBRAW.collection(FB.db,'companies',CID,'store'));
+        for(const d of sn.docs){
+          const v=d.data()||{};
+          if(v.by===undefined&&v.byName===undefined&&v.cid===undefined)continue;
+          try{await FB.api.updateDoc(d.ref,{by:FB.api.deleteField(),byName:FB.api.deleteField(),cid:FB.api.deleteField()});cleaned++}
+          catch(e){failed++}
+        }
+      }catch(e){}
+    }
+    // المستندات القديمة اللي كانت بره الشركة: الموقع بقى بيقرا من جوه الشركة، فدي بقت نسخة ميتة
+    try{
+      const top=await FB.api.getDocs(window.FBRAW.collection(FB.db,'store'));
+      for(const d of top.docs){try{await FB.api.deleteDoc(d.ref);removed++}catch(e){failed++}}
+    }catch(e){}
+    STPII.cleaned=cleaned;STPII.failed=failed;STPII.done=(failed===0);
+    if(failed===0)await FB.api.setDoc(FB.api.doc(FB.db,'records','storepii_v1'),{cleaned:cleaned,removed:removed,at:FB.api.serverTimestamp()});
+    if(cleaned)toast('اتشالت بيانات النشر من '+dig(cleaned)+' صنف في المتجر');
+  }catch(e){console.error('storepii',e)}
 }
 function costPut(itemId,o){
   if(!isOwner())return false;
@@ -3379,7 +3414,7 @@ function storeDoc(it,thumb){
     unit:String(it.unit||''),cond:storeCond(it),
     specsK:sp.map(r=>r[0]),specsV:sp.map(r=>r[1]),
     avail:qAll(it)>0,thumb:thumb||'',n:(it.photos||[]).length,
-    at:Date.now(),by:FB.uid,byName:meName()};
+    at:Date.now()};
 }
 async function storeThumb(pid){
   if(!pid)return '';
